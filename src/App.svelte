@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { captureFrame, openCamera } from './lib/camera'
-  import { draw, type View } from './lib/draw'
+  import { Renderer, type Brush } from './lib/draw'
+  import type { ColorSpace } from './lib/features'
   import { Pipeline, type Solve, type Timings } from './lib/pipeline'
   import type { SnapBackend } from './lib/snap'
 
@@ -11,18 +12,24 @@
     [64, 48],
     [96, 72],
     [128, 96],
+    [160, 120],
+    [192, 144],
+    [256, 192],
   ] as const
   const SNAP_BACKENDS: [SnapBackend, string][] = [
     ['webgpu', 'WebGPU'],
     ['cpu', 'CPU worker'],
   ]
-  const VIEWS: [View, string][] = [
-    ['camera', 'Camera'],
-    ['scatter', 'UMAP scatter'],
-    ['grid', 'Snapped grid'],
+  const COLOR_SPACES: [ColorSpace, string][] = [
+    ['oklab', 'OKLab'],
+    ['rgb', 'RGB'],
+    ['lightness', 'Lightness only'],
+    ['chroma', 'Hue and chroma only'],
   ]
+  const MAX_OUTPUT_WIDTH = 1920
 
   let video: HTMLVideoElement
+  let cameraCanvas: HTMLCanvasElement
   let canvas: HTMLCanvasElement
 
   let started = $state(false)
@@ -30,11 +37,28 @@
   let error = $state('')
 
   let sizeIndex = $state(2)
-  let view = $state<View>('grid')
   let nNeighbors = $state(15)
   let minDist = $state(0.1)
   let epochs = $state(10)
+  let learningRate = $state(0.1)
+  let colorSpace = $state<ColorSpace>('oklab')
+  let spatialWeight = $state(0)
   let snapBackend = $state<SnapBackend>(navigator.gpu ? 'webgpu' : 'cpu')
+  let frozen = $state(false)
+  let tile = $state(1)
+  let fly = $state(1)
+  const flyStop = $derived(
+    fly === 0
+      ? 'camera'
+      : fly === 0.5
+        ? 'UMAP'
+        : fly === 1
+          ? 'grid'
+          : fly.toFixed(2),
+  )
+  const block = $derived(
+    Math.min(tile, Math.floor(MAX_OUTPUT_WIDTH / SIZES[sizeIndex][0])),
+  )
 
   let stats = $state<{
     timings: Timings & { capture: number; draw: number }
@@ -47,6 +71,9 @@
   let running = false
   let stream: MediaStream | null = null
   let latest: Solve | null = null
+  let drawMs = 0
+  let brush: Brush | null = null
+  const renderer = new Renderer()
 
   async function start() {
     starting = true
@@ -55,6 +82,7 @@
       stream = await openCamera(video)
       started = true
       run()
+      requestAnimationFrame(render)
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
@@ -74,26 +102,35 @@
     running = true
     try {
       while (running) {
+        if (frozen && latest) {
+          await new Promise(requestAnimationFrame)
+          continue
+        }
         const [width, height] = SIZES[sizeIndex]
         const t0 = performance.now()
         const frame = captureFrame(video, ctx, width, height)
         const capture = performance.now() - t0
         latest = await pipeline.solve(
           frame,
-          { nNeighbors, minDist, epochs },
+          {
+            nNeighbors,
+            minDist,
+            epochs,
+            learningRate,
+            colorSpace,
+            spatialWeight,
+          },
           snapBackend,
         )
-        const t1 = performance.now()
-        draw(canvas, latest, view)
-        const t2 = performance.now()
 
         // Averaged over roughly the last second, however slow the solves are.
-        const dt = t2 - last
+        const now = performance.now()
+        const dt = now - last
         solvesPerSecond +=
           (1 - Math.exp(-dt / 1000)) * (1000 / dt - solvesPerSecond)
-        last = t2
+        last = now
         stats = {
-          timings: { ...latest.timings, capture, draw: t2 - t1 },
+          timings: { ...latest.timings, capture, draw: drawMs },
           solvesPerSecond,
           points: width * height,
           umapBackend: latest.umapBackend ?? '-',
@@ -107,8 +144,31 @@
     }
   }
 
-  function redraw() {
-    if (latest) draw(canvas, latest, view)
+  // Runs every display frame, so the live camera keeps moving through the
+  // latest map between solves and while the map is frozen.
+  function render() {
+    if (!running) return
+    if (latest) {
+      const t0 = performance.now()
+      renderer.draw(cameraCanvas, canvas, video, latest, {
+        block,
+        fly,
+        brush,
+      })
+      drawMs = performance.now() - t0
+    }
+    requestAnimationFrame(render)
+  }
+
+  function brushFrom(source: Brush['source']) {
+    return (event: PointerEvent) => {
+      const rect = (event.currentTarget as Element).getBoundingClientRect()
+      brush = {
+        source,
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height,
+      }
+    }
   }
 
   onDestroy(() => {
@@ -130,14 +190,27 @@
   {/if}
 
   <div class="stage">
-    <canvas bind:this={canvas} width="64" height="48"></canvas>
-    <video bind:this={video} hidden={!started} muted playsinline></video>
+    <canvas
+      bind:this={cameraCanvas}
+      width="64"
+      height="48"
+      onpointermove={brushFrom('camera')}
+      onpointerleave={() => (brush = null)}
+    ></canvas>
+    <canvas
+      bind:this={canvas}
+      width="64"
+      height="48"
+      onpointermove={brushFrom('output')}
+      onpointerleave={() => (brush = null)}
+    ></canvas>
+    <video bind:this={video} muted playsinline></video>
   </div>
 
   <div class="controls">
     <label>
       Grid
-      <select bind:value={sizeIndex}>
+      <select bind:value={sizeIndex} disabled={frozen}>
         {#each SIZES as [w, h], i (i)}
           <option value={i}>{w} x {h}</option>
         {/each}
@@ -155,16 +228,6 @@
       </select>
     </label>
 
-    <fieldset>
-      <legend>View</legend>
-      {#each VIEWS as [value, label] (value)}
-        <label>
-          <input type="radio" bind:group={view} {value} onchange={redraw} />
-          {label}
-        </label>
-      {/each}
-    </fieldset>
-
     <label>
       Neighbours
       <input type="range" min="2" max="50" step="1" bind:value={nNeighbors} />
@@ -180,6 +243,64 @@
       <input type="range" min="1" max="100" step="1" bind:value={epochs} />
       <output>{epochs}</output>
     </label>
+    <label>
+      Learning rate
+      <input
+        type="range"
+        min="0.01"
+        max="1"
+        step="0.01"
+        bind:value={learningRate}
+      />
+      <output>{learningRate.toFixed(2)}</output>
+    </label>
+
+    <label>
+      Colour space
+      <select bind:value={colorSpace}>
+        {#each COLOR_SPACES as [value, label] (value)}
+          <option {value}>{label}</option>
+        {/each}
+      </select>
+    </label>
+    <label>
+      Spatial weight
+      <input
+        type="range"
+        min="0"
+        max="1"
+        step="0.01"
+        bind:value={spatialWeight}
+      />
+      <output>{spatialWeight.toFixed(2)}</output>
+    </label>
+
+    <label>
+      <input type="checkbox" bind:checked={frozen} />
+      Freeze map
+    </label>
+    <label>
+      Tile size
+      <input type="range" min="1" max="16" step="1" bind:value={tile} />
+      <output>{block} px</output>
+    </label>
+    <label>
+      Fly
+      <input
+        type="range"
+        min="0"
+        max="1"
+        step="0.01"
+        list="fly-stops"
+        bind:value={fly}
+      />
+      <output>{flyStop}</output>
+    </label>
+    <datalist id="fly-stops">
+      <option value="0"></option>
+      <option value="0.5"></option>
+      <option value="1"></option>
+    </datalist>
   </div>
 
   {#if stats}
@@ -210,7 +331,7 @@
 
 <style>
   main {
-    max-width: 960px;
+    max-width: 1320px;
   }
 
   h1 {
@@ -229,16 +350,20 @@
   }
 
   canvas {
-    width: 640px;
-    max-width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
     aspect-ratio: 4 / 3;
     image-rendering: pixelated;
     background: #000;
   }
 
+  /* Only a frame source for the canvases, but it has to stay rendered to keep playing. */
   video {
-    width: 160px;
-    transform: scaleX(-1);
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
   }
 
   .controls {
@@ -246,12 +371,6 @@
     flex-wrap: wrap;
     gap: 0.75rem 1.5rem;
     align-items: center;
-  }
-
-  fieldset {
-    display: flex;
-    gap: 0.75rem;
-    border: 1px solid #ccc;
   }
 
   output {

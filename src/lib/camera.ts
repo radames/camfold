@@ -9,7 +9,7 @@ export async function openCamera(
   let stream: MediaStream
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 } },
+      video: { width: { ideal: 1280 }, height: { ideal: 960 } },
       audio: false,
     })
   } catch (err) {
