@@ -1,12 +1,12 @@
 import { checkWebGPUAvailable, UMAP } from '@radames/umap-gpu'
-import { pixelFeatures, type ColorSpace } from './features'
+import { tileFeatures, tilePixels, type FeatureParams } from './features'
 import { Snapper, type SnapBackend } from './snap'
 
 // Epochs of the one solve that lays the points out again after the features
 // change. UMAP's own default for a full fit is 200 to 500.
 const RELAYOUT_EPOCHS = 200
 
-export interface SolveParams {
+export interface SolveParams extends FeatureParams {
   nNeighbors: number
   minDist: number
   epochs: number
@@ -18,8 +18,6 @@ export interface SolveParams {
    * scene change.
    */
   learningRate: number
-  colorSpace: ColorSpace
-  spatialWeight: number
 }
 
 export interface Timings {
@@ -30,10 +28,12 @@ export interface Timings {
 }
 
 export interface Solve {
-  frame: ImageData
+  /** Grid size in tiles. */
+  width: number
+  height: number
   /** UMAP positions, [n * 2]. */
   embedding: Float32Array
-  /** Grid cell of every pixel; cell ids are row-major. */
+  /** Grid cell of every tile; cell ids are row-major. */
   cell: Int32Array
   timings: Timings
   umapBackend: 'gpu' | 'cpu' | null
@@ -47,17 +47,21 @@ export class Pipeline {
   private size = ''
   private featureKey = ''
 
+  /** frame is captured at tilePixels(params) pixels per tile side. */
   async solve(
     frame: ImageData,
     params: SolveParams,
     snapBackend: SnapBackend,
   ): Promise<Solve> {
-    const { width, height } = frame
+    const p = tilePixels(params)
+    const width = frame.width / p
+    const height = frame.height / p
     if (this.size !== `${width}x${height}`) {
       this.reset()
       this.size = `${width}x${height}`
     }
-    const featureKey = `${params.colorSpace} ${params.spatialWeight}`
+    const { colorSpace, spatialWeight, textureWeight, edgeWeight } = params
+    const featureKey = `${colorSpace} ${spatialWeight} ${textureWeight} ${edgeWeight}`
     const featuresChanged = this.featureKey !== featureKey
     this.featureKey = featureKey
     if (!this.umap) {
@@ -69,14 +73,10 @@ export class Pipeline {
     const umap = this.umap
 
     const t0 = performance.now()
-    const features = pixelFeatures(
-      frame,
-      params.colorSpace,
-      params.spatialWeight,
-    )
+    const features = tileFeatures(frame, params)
     const t1 = performance.now()
     // Colours change every frame, so the k-NN graph is rebuilt each solve, but
-    // the layout starts from the previous solve's positions (pixel i is point i)
+    // the layout starts from the previous solve's positions (tile i is point i)
     // so it moves a little instead of starting over.
     const previous = umap.embedding
     // At the warm learning rate the old layout's overall arrangement survives
@@ -108,7 +108,8 @@ export class Pipeline {
     this.cell = snap.cell
 
     return {
-      frame,
+      width,
+      height,
       embedding,
       cell: snap.cell,
       timings: { features: t1 - t0, knn: t2 - t1, sgd: t3 - t2, snap: t4 - t3 },

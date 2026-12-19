@@ -2,8 +2,13 @@
   import { onDestroy } from 'svelte'
   import { captureFrame, openCamera } from './lib/camera'
   import { Renderer, type Brush } from './lib/draw'
-  import type { ColorSpace } from './lib/features'
-  import { Pipeline, type Solve, type Timings } from './lib/pipeline'
+  import { tilePixels, type ColorSpace } from './lib/features'
+  import {
+    Pipeline,
+    type Solve,
+    type SolveParams,
+    type Timings,
+  } from './lib/pipeline'
   import type { SnapBackend } from './lib/snap'
 
   const SIZES = [
@@ -25,6 +30,7 @@
     ['rgb', 'RGB'],
     ['lightness', 'Lightness only'],
     ['chroma', 'Hue and chroma only'],
+    ['none', 'None'],
   ]
   const MAX_OUTPUT_WIDTH = 1920
 
@@ -43,6 +49,8 @@
   let learningRate = $state(0.1)
   let colorSpace = $state<ColorSpace>('oklab')
   let spatialWeight = $state(0)
+  let textureWeight = $state(0)
+  let edgeWeight = $state(0)
   let snapBackend = $state<SnapBackend>(navigator.gpu ? 'webgpu' : 'cpu')
   let frozen = $state(false)
   let tile = $state(1)
@@ -107,21 +115,29 @@
           continue
         }
         const [width, height] = SIZES[sizeIndex]
+        const params: SolveParams = {
+          nNeighbors,
+          minDist,
+          epochs,
+          learningRate,
+          colorSpace,
+          spatialWeight,
+          textureWeight,
+          edgeWeight,
+        }
+        const p = tilePixels(params)
         const t0 = performance.now()
-        const frame = captureFrame(video, ctx, width, height)
-        const capture = performance.now() - t0
-        latest = await pipeline.solve(
-          frame,
-          {
-            nNeighbors,
-            minDist,
-            epochs,
-            learningRate,
-            colorSpace,
-            spatialWeight,
-          },
-          snapBackend,
+        // Aliased pixels make the texture and edge features noisy; colour
+        // alone keeps its original sampling.
+        const frame = captureFrame(
+          video,
+          ctx,
+          width * p,
+          height * p,
+          p > 1 ? 'high' : 'low',
         )
+        const capture = performance.now() - t0
+        latest = await pipeline.solve(frame, params, snapBackend)
 
         // Averaged over roughly the last second, however slow the solves are.
         const now = performance.now()
@@ -273,6 +289,22 @@
         bind:value={spatialWeight}
       />
       <output>{spatialWeight.toFixed(2)}</output>
+    </label>
+    <label>
+      Texture weight
+      <input
+        type="range"
+        min="0"
+        max="1"
+        step="0.01"
+        bind:value={textureWeight}
+      />
+      <output>{textureWeight.toFixed(2)}</output>
+    </label>
+    <label>
+      Edge weight
+      <input type="range" min="0" max="1" step="0.01" bind:value={edgeWeight} />
+      <output>{edgeWeight.toFixed(2)}</output>
     </label>
 
     <label>

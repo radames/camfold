@@ -33,12 +33,17 @@ function describeError(err: unknown): string {
   return `Could not start the camera: ${message}`
 }
 
-/** Mirrored, centre-cropped to the grid's aspect ratio, downsampled to width x height. */
+/**
+ * Mirrored, centre-cropped to the grid's aspect ratio, downsampled to width x
+ * height. At the default 'low' smoothing each pixel samples only a few camera
+ * pixels; 'high' averages its whole area.
+ */
 export function captureFrame(
   video: HTMLVideoElement,
   ctx: OffscreenCanvasRenderingContext2D,
   width: number,
   height: number,
+  smoothing: ImageSmoothingQuality = 'low',
 ): ImageData {
   const { canvas } = ctx
   if (canvas.width !== width || canvas.height !== height) {
@@ -49,6 +54,7 @@ export function captureFrame(
   const sw = width * scale
   const sh = height * scale
   ctx.setTransform(-1, 0, 0, 1, width, 0)
+  ctx.imageSmoothingQuality = smoothing
   ctx.drawImage(
     video,
     (video.videoWidth - sw) / 2,

@@ -49,7 +49,7 @@ export class Renderer {
     solve: Solve,
     { block, fly, brush }: DrawOptions,
   ): void {
-    const { width, height } = solve.frame
+    const { width, height } = solve
     const srcWidth = width * block
     const srcHeight = height * block
     const zoom = Math.max(1, Math.ceil(MIN_OUTPUT_WIDTH / srcWidth))
@@ -102,8 +102,7 @@ export class Renderer {
 
   /** Top-left corner of every tile, in tile units, [n * 2]. */
   private tilePositions(solve: Solve, fly: number): Float32Array {
-    const { cell } = solve
-    const { width } = solve.frame
+    const { cell, width } = solve
     const n = cell.length
     if (this.positions.length !== n * 2)
       this.positions = new Float32Array(n * 2)
@@ -137,8 +136,7 @@ export class Renderer {
    */
   private scatterPositions(solve: Solve): Float32Array {
     if (this.scatter?.solve === solve) return this.scatter.positions
-    const { embedding } = solve
-    const { width, height } = solve.frame
+    const { embedding, width, height } = solve
     const { minX, minY, maxX, maxY } = bounds(embedding)
     const sx = (width - 1) / (maxX - minX || 1)
     const sy = (height - 1) / (maxY - minY || 1)
