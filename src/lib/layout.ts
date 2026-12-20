@@ -1,12 +1,17 @@
-import { checkWebGPUAvailable, UMAP } from '@radames/umap-gpu'
-import { tileFeatures, tilePixels, type FeatureParams } from './features'
+import { checkWebGPUAvailable, UMAP, type UMAPMetric } from '@radames/umap-gpu'
+import type { Features } from './dense'
 import { Snapper, type SnapBackend } from './snap'
 
 // Epochs of the one solve that lays the points out again after the features
 // change. UMAP's own default for a full fit is 200 to 500.
 const RELAYOUT_EPOCHS = 200
+const RETRY_DELAY_MS = 250
 
-export interface SolveParams extends FeatureParams {
+export type { UMAPMetric }
+
+export interface LayoutParams {
+  /** Distance between feature vectors in the neighbour search. */
+  metric: UMAPMetric
   nNeighbors: number
   minDist: number
   epochs: number
@@ -18,52 +23,76 @@ export interface SolveParams extends FeatureParams {
    * scene change.
    */
   learningRate: number
+  /**
+   * Set for the first solve after the kind or weighting of the features
+   * changed. At the warm learning rate the old arrangement would survive the
+   * change, so that solve runs at full rate and length instead. This is far
+   * faster than a new spectral start (seconds at the larger grids).
+   */
+  relayout: boolean
+  snapBackend: SnapBackend
 }
 
 export interface Timings {
-  features: number
   knn: number
   sgd: number
   snap: number
 }
 
 export interface Solve {
-  /** Grid size in tiles. */
+  /** Grid size in cells. */
   width: number
   height: number
   /** UMAP positions, [n * 2]. */
   embedding: Float32Array
-  /** Grid cell of every tile; cell ids are row-major. */
+  /** Grid cell of every point; cell ids are row-major. */
   cell: Int32Array
   timings: Timings
   umapBackend: 'gpu' | 'cpu' | null
   snapBackend: SnapBackend
 }
 
-export class Pipeline {
+/**
+ * Lays width * height points out with UMAP and snaps them onto a width x
+ * height grid with ShuffleSnap. Point i is taken to be the same thing from
+ * one solve to the next: each solve starts from the previous positions and
+ * cells, so a slowly changing input gives a slowly changing grid.
+ */
+export class Layout {
   private snapper = new Snapper()
   private umap: UMAP | null = null
   private cell: Int32Array | null = null
   private size = ''
-  private featureKey = ''
 
-  /** frame is captured at tilePixels(params) pixels per tile side. */
   async solve(
-    frame: ImageData,
-    params: SolveParams,
-    snapBackend: SnapBackend,
+    features: Features,
+    width: number,
+    height: number,
+    params: LayoutParams,
   ): Promise<Solve> {
-    const p = tilePixels(params)
-    const width = frame.width / p
-    const height = frame.height / p
+    try {
+      return await this.run(features, width, height, params)
+    } catch (err) {
+      // The browser can take the GPU device away at any time (memory
+      // pressure, a driver reset, a sleeping laptop). The libraries ask for a
+      // new one once they have seen the loss, which takes a moment.
+      console.warn('Solve failed; starting again from scratch.', err)
+      this.reset()
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+      return this.run(features, width, height, params)
+    }
+  }
+
+  private async run(
+    features: Features,
+    width: number,
+    height: number,
+    params: LayoutParams,
+  ): Promise<Solve> {
     if (this.size !== `${width}x${height}`) {
       this.reset()
       this.size = `${width}x${height}`
     }
-    const { colorSpace, spatialWeight, textureWeight, edgeWeight } = params
-    const featureKey = `${colorSpace} ${spatialWeight} ${textureWeight} ${edgeWeight}`
-    const featuresChanged = this.featureKey !== featureKey
-    this.featureKey = featureKey
     if (!this.umap) {
       // 'auto' would run the k-NN search on the CPU at these sizes (a few
       // dims, few thousand points), about 3x slower than on the GPU.
@@ -73,19 +102,12 @@ export class Pipeline {
     const umap = this.umap
 
     const t0 = performance.now()
-    const features = tileFeatures(frame, params)
-    const t1 = performance.now()
-    // Colours change every frame, so the k-NN graph is rebuilt each solve, but
-    // the layout starts from the previous solve's positions (tile i is point i)
-    // so it moves a little instead of starting over.
+    // The k-NN graph is rebuilt every solve, since the features have changed.
     const previous = umap.embedding
-    // At the warm learning rate the old layout's overall arrangement survives
-    // a change of features, so the map would hardly show it. One full-rate,
-    // full-length solve rearranges it, far faster than a new spectral start
-    // (seconds at the larger grids).
-    const relayout = previous !== null && featuresChanged
+    const relayout = previous !== null && params.relayout
     const epochs = relayout ? RELAYOUT_EPOCHS : params.epochs
     umap.setParams({
+      metric: params.metric,
       nNeighbors: params.nNeighbors,
       minDist: params.minDist,
       nEpochs: epochs,
@@ -93,18 +115,18 @@ export class Pipeline {
       learningRate: previous && !relayout ? params.learningRate : 1,
     })
     await umap.initializeFit(features)
-    const t2 = performance.now()
+    const t1 = performance.now()
     await umap.step(epochs)
     const embedding = await umap.getEmbedding()
-    const t3 = performance.now()
+    const t2 = performance.now()
     const snap = await this.snapper.assign(
       embedding,
       width,
       height,
       this.cell,
-      snapBackend,
+      params.snapBackend,
     )
-    const t4 = performance.now()
+    const t3 = performance.now()
     this.cell = snap.cell
 
     return {
@@ -112,7 +134,7 @@ export class Pipeline {
       height,
       embedding,
       cell: snap.cell,
-      timings: { features: t1 - t0, knn: t2 - t1, sgd: t3 - t2, snap: t4 - t3 },
+      timings: { knn: t1 - t0, sgd: t2 - t1, snap: t3 - t2 },
       umapBackend: umap.activeBackend,
       snapBackend: snap.backend,
     }
@@ -123,10 +145,11 @@ export class Pipeline {
     this.snapper.dispose()
   }
 
-  /** Drops both warm starts; needed when the grid size changes. */
+  /** Drops both warm starts; needed when the number of points changes. */
   private reset(): void {
     this.umap?.dispose()
     this.umap = null
     this.cell = null
+    this.size = ''
   }
 }

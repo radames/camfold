@@ -18,7 +18,7 @@ export class Snapper {
     type: 'module',
   })
   private device: ReturnType<typeof getDevice> | null = null
-  private webgpuFailed = false
+  private webgpuFailures = 0
   private grid: Grid | null = null
 
   /** Cell of every point, and the backend that computed it. */
@@ -29,13 +29,17 @@ export class Snapper {
     init: Int32Array | null,
     backend: SnapBackend,
   ): Promise<{ cell: Int32Array; backend: SnapBackend }> {
-    if (backend === 'webgpu' && !this.webgpuFailed) {
+    // One failure is taken for a lost device, which the next call replaces;
+    // two in a row mean WebGPU does not work here.
+    if (backend === 'webgpu' && this.webgpuFailures < 2) {
       try {
         const cell = await this.webgpu(points, width, height, init)
+        this.webgpuFailures = 0
         return { cell, backend: 'webgpu' }
       } catch (err) {
-        console.warn('WebGPU snap failed; using the CPU worker instead.', err)
-        this.webgpuFailed = true
+        console.warn('WebGPU snap failed; using the CPU worker this time.', err)
+        this.webgpuFailures++
+        this.device = null
       }
     }
     const cell = await this.cpu(points, width, height, init)

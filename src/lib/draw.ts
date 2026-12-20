@@ -1,11 +1,13 @@
 import { captureFrame } from './camera'
-import type { Solve } from './pipeline'
+import type { Solve } from './layout'
 
 /** Pointer position over one of the two canvases, as fractions of its size. */
 export interface Brush {
   source: 'camera' | 'output'
   x: number
   y: number
+  /** Radius of the brush, as a fraction of the canvas width. */
+  radius: number
 }
 
 export interface DrawOptions {
@@ -25,8 +27,6 @@ export interface DrawOptions {
 const MIN_OUTPUT_WIDTH = 640
 // Little-endian RGBA, as ImageData stores it.
 const BLACK = 0xff000000
-// Radius of the brush, as a fraction of the grid width.
-const BRUSH_RADIUS = 0.06
 
 /**
  * Draws the live camera and, next to it, the same frame through a solve's
@@ -161,7 +161,7 @@ export class Renderer {
     const selected = this.selected
     const x = brush.x * width - 0.5
     const y = brush.y * height - 0.5
-    const radiusSquared = (BRUSH_RADIUS * width) ** 2
+    const radiusSquared = (brush.radius * width) ** 2
     for (let i = 0; i < n; i++) {
       const dx = (brush.source === 'camera' ? i % width : positions[i * 2]) - x
       const dy =

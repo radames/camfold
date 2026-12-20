@@ -1,6 +1,6 @@
 # camfold
 
-A realtime webcam demo: each frame is downsampled to a small grid, its pixels are laid out by colour with UMAP, and the layout is snapped back onto the grid with ShuffleSnap. The result is the camera image sorted by colour, live.
+A realtime webcam demo: each frame is cut into a grid of tiles, the tiles are laid out by similarity with UMAP, and the layout is snapped back onto the grid with ShuffleSnap. The result is the camera image sorted live: by colour, by texture and edges, or by what a vision model sees in each tile.
 
 ## Run
 
@@ -17,4 +17,55 @@ npm run dev
 - `npm run check` type-checks with svelte-check and tsc.
 - `npm run format` and `npm run format:check` run Prettier.
 
-UMAP and the snap run on the GPU in browsers with WebGPU. Without it, UMAP falls back to the CPU and the snap runs in a CPU worker with a 20 ms time budget. The snap backend can also be switched in the page.
+## Features
+
+Every tile gets one vector, built from groups. Each group has a switch and a weight: a group that is off is left out of the vector, and a weight of 1 gives it about as much say as colour.
+
+- Colour (OKLab, RGB, lightness only, or hue and chroma only), position, texture and edges are computed from the pixels.
+- Segmentation, depth, DINOv2, DINOv3, pose, hands and face come from models. Each model is downloaded the first time it is switched on, and runs in its own worker at its own pace.
+
+| Model             | Source                                                | Library                     |
+| ----------------- | ----------------------------------------------------- | --------------------------- |
+| Segmentation      | MediaPipe selfie multiclass 256x256                   | `@mediapipe/tasks-vision`   |
+| Pose, hands, face | MediaPipe pose (lite), hand and face landmarkers      | `@mediapipe/tasks-vision`   |
+| Depth             | `onnx-community/depth-anything-v2-small`              | `@huggingface/transformers` |
+| DINOv2            | `onnx-community/dinov2-with-registers-small`          | `@huggingface/transformers` |
+| DINOv3            | `onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX` | `@huggingface/transformers` |
+
+The models are fetched from the Hugging Face hub and the MediaPipe wasm files from jsDelivr. DINOv3 is under Meta's DINOv3 licence, not an open-source one; the others are Apache-2.0.
+
+## Code
+
+`src/lib` is in three layers, and only the last knows about the webcam:
+
+- `dense.ts`: the `Features` and `DenseMap` types, and `resample`, `weighted` and `concat` to turn any feature map into weighted per-tile vectors.
+- `layout.ts`: `Layout` takes one vector per point and returns UMAP positions and grid cells, warm-started from its previous solve. `snap.ts` is the ShuffleSnap half on its own.
+- `models/`: `ModelWorker` runs a model in a worker, one `ImageBitmap` in and one `DenseMap` out. `LiveModel` wraps it for a realtime loop. Each model is one file; to add one, write its file and add a line to `MODELS` in `models/index.ts` and to `LOADERS` in `models/worker.ts`.
+- `features.ts`, `camera.ts`, `draw.ts` and `App.svelte`: the pixel features and the webcam demo.
+
+Laying out a still image by DINOv2 features, without the webcam parts:
+
+```ts
+import { resample } from './lib/dense'
+import { Layout } from './lib/layout'
+import { ModelWorker } from './lib/models'
+
+const dino = new ModelWorker('dinov2')
+const map = await dino.run(await createImageBitmap(image))
+const tiles = resample(map, 32, 24)
+const { embedding, cell } = await new Layout().solve(tiles, 32, 24, {
+  metric: 'cosine',
+  nNeighbors: 15,
+  minDist: 0.1,
+  epochs: 200,
+  learningRate: 1,
+  relayout: false,
+  snapBackend: 'webgpu',
+})
+```
+
+The model workers need `worker: { format: 'es' }` and the `optimizeDeps.exclude` list in `vite.config.ts`.
+
+## Backends
+
+UMAP and the snap run on the GPU in browsers with WebGPU. If the browser takes the GPU device away, the solve is tried once more with a new one. Without it, UMAP falls back to the CPU and the snap runs in a CPU worker with a 20 ms time budget. The snap backend can also be switched in the page. The models need WebGPU (transformers.js) or WebGL (MediaPipe).

@@ -34,17 +34,17 @@ function describeError(err: unknown): string {
 }
 
 /**
- * Mirrored, centre-cropped to the grid's aspect ratio, downsampled to width x
- * height. At the default 'low' smoothing each pixel samples only a few camera
- * pixels; 'high' averages its whole area.
+ * Draws the current video frame mirrored, centre-cropped to the aspect ratio
+ * of width x height and scaled to that size. At 'low' smoothing each pixel
+ * samples only a few camera pixels; 'high' averages its whole area.
  */
-export function captureFrame(
+function drawFrame(
   video: HTMLVideoElement,
   ctx: OffscreenCanvasRenderingContext2D,
   width: number,
   height: number,
-  smoothing: ImageSmoothingQuality = 'low',
-): ImageData {
+  smoothing: ImageSmoothingQuality,
+): void {
   const { canvas } = ctx
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width
@@ -66,5 +66,27 @@ export function captureFrame(
     width,
     height,
   )
+}
+
+/** The current frame as pixels; see drawFrame. */
+export function captureFrame(
+  video: HTMLVideoElement,
+  ctx: OffscreenCanvasRenderingContext2D,
+  width: number,
+  height: number,
+  smoothing: ImageSmoothingQuality = 'low',
+): ImageData {
+  drawFrame(video, ctx, width, height, smoothing)
   return ctx.getImageData(0, 0, width, height)
+}
+
+/** The current frame as a bitmap that can be transferred to a worker. */
+export function captureBitmap(
+  video: HTMLVideoElement,
+  ctx: OffscreenCanvasRenderingContext2D,
+  width: number,
+  height: number,
+): ImageBitmap {
+  drawFrame(video, ctx, width, height, 'high')
+  return ctx.canvas.transferToImageBitmap()
 }

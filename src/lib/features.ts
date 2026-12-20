@@ -1,3 +1,5 @@
+import { jitter, type FeatureGroup, type Features } from './dense'
+
 export type ColorSpace = 'oklab' | 'rgb' | 'lightness' | 'chroma' | 'none'
 
 export interface FeatureParams {
@@ -9,18 +11,12 @@ export interface FeatureParams {
   edgeWeight: number
 }
 
-export interface Features {
-  /** Flat row-major, [n * dim]. */
-  data: Float32Array
-  dim: number
-}
-
-const COLOR_DIMS: Record<ColorSpace, number> = {
-  oklab: 3,
-  rgb: 3,
-  lightness: 1,
-  chroma: 2,
-  none: 0,
+const COLOR_NAMES: Record<ColorSpace, string[]> = {
+  oklab: ['L', 'a', 'b'],
+  rgb: ['R', 'G', 'B'],
+  lightness: ['L'],
+  chroma: ['a', 'b'],
+  none: [],
 }
 
 // Side of the pixel patch each tile is captured at for the texture and edge
@@ -34,14 +30,30 @@ const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 })
 
-// Well below one 8-bit step in any of the colour spaces: it only separates
-// identical tiles, which would otherwise give zero-distance neighbours in the
-// k-NN graph.
-const JITTER = 1e-4
-
 /** Pixels per side of each tile in the frame the features are computed from. */
 export function tilePixels(params: FeatureParams): number {
   return params.textureWeight > 0 || params.edgeWeight > 0 ? PATCH : 1
+}
+
+/** The groups that make up each of tileFeatures' vectors, in order. */
+export function featureGroups(params: FeatureParams): FeatureGroup[] {
+  const p = tilePixels(params)
+  const groups = [
+    { label: 'Colour', names: COLOR_NAMES[params.colorSpace] },
+    {
+      label: 'Texture',
+      names:
+        params.textureWeight > 0
+          ? Array.from({ length: p * p }, (_, i) => `${i + 1}`)
+          : [],
+    },
+    {
+      label: 'Edges',
+      names: params.edgeWeight > 0 ? ['cos', 'sin', 'str'] : [],
+    },
+    { label: 'Position', names: params.spatialWeight > 0 ? ['x', 'y'] : [] },
+  ].filter((group) => group.names.length > 0)
+  return groups.length > 0 ? groups : [{ label: 'Noise', names: ['n'] }]
 }
 
 /**
@@ -72,7 +84,7 @@ export function tileFeatures(
   const n = width * (frame.height / p)
   const lightness = p > 1 ? frameLightness(frame) : null
 
-  const colorDim = COLOR_DIMS[colorSpace]
+  const colorDim = COLOR_NAMES[colorSpace].length
   const textureDim = textureWeight > 0 ? p * p : 0
   const edgeDim = edgeWeight > 0 ? 3 : 0
   const spatialDim = spatialWeight > 0 ? 2 : 0
@@ -145,7 +157,7 @@ export function tileFeatures(
     }
 
     for (let d = i * dim; d < (i + 1) * dim - spatialDim; d++) {
-      out[d] += JITTER * hash(d)
+      out[d] += jitter(d)
     }
     if (spatialDim > 0) {
       out[o] = (x0 / frameWidth) * spatialWeight
@@ -219,12 +231,4 @@ function oklab(r: number, g: number, b: number): Float32Array {
   LAB[1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
   LAB[2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
   return LAB
-}
-
-/** Deterministic value in [-0.5, 0.5) for an integer. */
-function hash(i: number): number {
-  let h = Math.imul(i + 1, 0x9e3779b1)
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
-  h ^= h >>> 13
-  return (h >>> 0) / 4294967296 - 0.5
 }
