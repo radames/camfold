@@ -1,8 +1,12 @@
 <script lang="ts">
   let { label, text }: { label: string; text: string } = $props()
 
+  // Space between the hint and the field, and the hint and the screen's edge.
+  const GAP = 4
+
   const id = $props.id()
   let root: HTMLElement
+  let tip: HTMLElement
   let open = $state(false)
 
   // Only a mouse opens the hint by hovering: a tap fires pointer enter and
@@ -10,6 +14,35 @@
   function hover(event: PointerEvent, value: boolean) {
     if (event.pointerType === 'mouse') open = value
   }
+
+  // The hint spans the nearest positioned ancestor, the whole field, and opens
+  // under it, or over it when there is no room under it. It stays on screen
+  // even while the field is scrolled out of sight.
+  function place() {
+    const field = root.offsetParent!.getBoundingClientRect()
+    tip.style.left = `${field.left}px`
+    tip.style.width = `${field.width}px`
+    const height = tip.offsetHeight
+    const maxTop = document.documentElement.clientHeight - GAP - height
+    const below = field.bottom + GAP
+    const top = below <= maxTop ? below : field.top - GAP - height
+    tip.style.top = `${Math.max(GAP, Math.min(top, maxTop))}px`
+  }
+
+  // Shown as a popover, in the top layer, so the scrolling panel cannot clip
+  // it; it follows the field while anything scrolls.
+  $effect(() => {
+    if (!open) return
+    tip.showPopover()
+    place()
+    addEventListener('scroll', place, true)
+    addEventListener('resize', place)
+    return () => {
+      removeEventListener('scroll', place, true)
+      removeEventListener('resize', place)
+      tip.hidePopover()
+    }
+  })
 </script>
 
 <svelte:window
@@ -21,8 +54,6 @@
   }}
 />
 
-<!-- The hint spans the nearest positioned ancestor, the whole field, so it
-     is never wider than the field and cannot run off the screen. -->
 <span bind:this={root}>
   <button
     type="button"
@@ -45,12 +76,11 @@
     </span>
   </button>
   <span
+    bind:this={tip}
     role="tooltip"
     {id}
-    class={[
-      'absolute inset-x-0 top-full z-10 mt-1 rounded-lg bg-raised px-3 py-2.5 leading-snug text-fg shadow-lg ring-1 ring-line',
-      !open && 'hidden',
-    ]}
+    popover="manual"
+    class="inset-auto rounded-lg bg-raised px-3 py-2.5 leading-snug text-fg shadow-lg ring-1 ring-line"
   >
     {text}
   </span>

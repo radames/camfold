@@ -576,7 +576,9 @@
             hint={HINTS[key]}
             bind:enabled={enabled[key]}
             bind:value={modelWeights[key]}
-            note={enabled[key] && modelWeights[key] > 0 ? modelStatus[key] : ''}
+            note={enabled[key] && modelWeights[key] > 0
+              ? (modelStatus[key] ?? '')
+              : ''}
           />
         {/each}
       </fieldset>

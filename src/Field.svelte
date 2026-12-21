@@ -34,13 +34,15 @@
         <output class="text-xs text-muted tabular-nums">{output}</output>
       {/if}
       {#if enabled !== undefined}
-        <!-- The ::after box widens the switch's hit area to 44 px. -->
+        <!-- The ::after box grows the switch's hit area to 44 px square; it
+             reaches only 8 px past the switch, inside the panel's padding, so
+             the panel does not scroll sideways. -->
         <input
           type="checkbox"
           role="switch"
           id="{id}-switch"
           bind:checked={enabled}
-          class="relative h-4 w-7 shrink-0 cursor-pointer appearance-none rounded-full bg-fg/15 transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-3 before:rounded-full before:bg-muted before:transition-transform after:absolute after:-inset-3.5 checked:bg-accent checked:before:translate-x-3 checked:before:bg-white motion-reduce:transition-none motion-reduce:before:transition-none"
+          class="relative h-4 w-7 shrink-0 cursor-pointer appearance-none rounded-full bg-fg/15 transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-3 before:rounded-full before:bg-muted before:transition-transform after:absolute after:-inset-x-2 after:-inset-y-3.5 checked:bg-accent checked:before:translate-x-3 checked:before:bg-white motion-reduce:transition-none motion-reduce:before:transition-none"
         />
       {/if}
     </div>

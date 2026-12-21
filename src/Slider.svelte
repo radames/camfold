@@ -23,7 +23,8 @@
     /** Shown next to the label; the value to two decimals by default. */
     output?: string | number
     list?: string
-    /** A line under the slider, such as a model's status. */
+    /** A line under the slider, such as a model's status; given, the line is
+        kept while empty, so the controls below do not move. */
     note?: string
   } = $props()
 </script>
@@ -40,8 +41,10 @@
       bind:value
       style:--fill="{((value - min) / (max - min)) * 100}%"
     />
-    {#if note}
-      <p class="text-note text-muted tabular-nums">{note}</p>
+    {#if note !== undefined}
+      <p class="min-h-4 text-note wrap-break-word text-muted tabular-nums">
+        {note}
+      </p>
     {/if}
   {/snippet}
 </Field>
