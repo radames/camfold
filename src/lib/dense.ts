@@ -37,9 +37,10 @@ export function jitter(i: number): number {
 /**
  * Resamples a map to width x height. Each output position takes the mean of
  * the map over its area, or the one value it falls in when the map is
- * coarser. Coarse maps are deliberately not interpolated: blending would make
- * neighbouring tiles near-duplicates, and UMAP would then lay the tiles out
- * as the original image.
+ * coarser, so the tiles that share one value of a coarse map are copies of it,
+ * told apart only by the jitter `weighted` adds. They are not interpolated:
+ * blending would invent values the model never gave, and UMAP would then lay
+ * the tiles out as the original image.
  */
 export function resample(
   map: DenseMap,
@@ -94,4 +95,79 @@ export function concat(groups: Features[]): Features {
     offset += group.dim
   }
   return { data, dim }
+}
+
+/**
+ * The root mean square distance between two of the points, from the variance
+ * of each number: a scale for distances that follows the weights.
+ */
+export function spread(features: Features): number {
+  const { data, dim } = features
+  const n = data.length / dim
+  let variance = 0
+  for (let d = 0; d < dim; d++) {
+    let sum = 0
+    let squares = 0
+    for (let i = d; i < data.length; i += dim) {
+      sum += data[i]
+      squares += data[i] * data[i]
+    }
+    variance += squares / n - (sum / n) ** 2
+  }
+  return Math.sqrt(2 * variance)
+}
+
+/** Mean distance between the vectors of each point in a and in b. */
+export function meanDistance(a: Features, b: Features): number {
+  const { dim } = a
+  let sum = 0
+  for (let i = 0; i < a.data.length; i += dim) {
+    let squares = 0
+    for (let d = i; d < i + dim; d++) squares += (a.data[d] - b.data[d]) ** 2
+    sum += Math.sqrt(squares)
+  }
+  return sum / (a.data.length / dim)
+}
+
+/**
+ * Averages the vector of each point over time, which hides camera noise in a
+ * still scene. A point whose vector moved further than `gate` times the
+ * spread takes the new vector at once, so that motion is not smeared.
+ */
+export class Smoother {
+  private timeConstant: number
+  private gate: number
+  private mean: Float32Array | null = null
+  private time = 0
+
+  /** `timeConstant` is in ms. */
+  constructor(timeConstant: number, gate: number) {
+    this.timeConstant = timeConstant
+    this.gate = gate
+  }
+
+  /** The average up to `features`, taken at `time` (ms). */
+  next(features: Features, time: number): Features {
+    const { data, dim } = features
+    if (!this.mean || this.mean.length !== data.length) {
+      this.mean = data.slice()
+    } else {
+      const mean = this.mean
+      const rate = 1 - Math.exp(-(time - this.time) / this.timeConstant)
+      const limit = this.gate * spread(features)
+      for (let i = 0; i < data.length; i += dim) {
+        let squares = 0
+        for (let d = i; d < i + dim; d++) squares += (data[d] - mean[d]) ** 2
+        const r = Math.sqrt(squares) > limit ? 1 : rate
+        for (let d = i; d < i + dim; d++) mean[d] += r * (data[d] - mean[d])
+      }
+    }
+    this.time = time
+    return { data: this.mean.slice(), dim }
+  }
+
+  /** Forgets the average, for features of another kind. */
+  reset(): void {
+    this.mean = null
+  }
 }

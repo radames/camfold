@@ -38,7 +38,7 @@ The models are fetched from the Hugging Face hub and the MediaPipe wasm files fr
 
 `src/lib` is in three layers, and only the last knows about the webcam:
 
-- `dense.ts`: the `Features` and `DenseMap` types, and `resample`, `weighted` and `concat` to turn any feature map into weighted per-tile vectors.
+- `dense.ts`: the `Features` and `DenseMap` types, `resample`, `weighted` and `concat` to turn any feature map into weighted per-tile vectors, and `Smoother` to average them over time.
 - `layout.ts`: `Layout` takes one vector per point and returns UMAP positions and grid cells, warm-started from its previous solve. `snap.ts` is the ShuffleSnap half on its own.
 - `models/`: `ModelWorker` runs a model in a worker, one `ImageBitmap` in and one `DenseMap` out. `LiveModel` wraps it for a realtime loop. Each model is one file; to add one, write its file and add a line to `MODELS` in `models/index.ts` and to `LOADERS` in `models/worker.ts`.
 - `features.ts`, `camera.ts`, `draw.ts` and `App.svelte`: the pixel features and the webcam demo.
@@ -54,7 +54,7 @@ const dino = new ModelWorker('dinov2')
 const map = await dino.run(await createImageBitmap(image))
 const tiles = resample(map, 32, 24)
 const { embedding, cell } = await new Layout().solve(tiles, 32, 24, {
-  metric: 'cosine',
+  metric: 'euclidean',
   nNeighbors: 15,
   minDist: 0.1,
   epochs: 200,

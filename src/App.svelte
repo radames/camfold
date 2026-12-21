@@ -5,6 +5,7 @@
   import {
     concat,
     resample,
+    Smoother,
     weighted,
     type FeatureGroup,
     type Features,
@@ -18,6 +19,7 @@
     type FeatureParams,
   } from './lib/features'
   import { featureMap } from './lib/featureMap'
+  import { FidelityWorker, type Estimate, type Fidelity } from './lib/fidelity'
   import { Layout, type Solve, type Timings } from './lib/layout'
   import { LiveModel, MODELS, type ModelKey } from './lib/models'
   import type { UMAPMetric } from './lib/layout'
@@ -26,6 +28,7 @@
   import FeatureMaps from './FeatureMaps.svelte'
   import Field from './Field.svelte'
   import { HINTS } from './hints'
+  import Info from './Info.svelte'
   import Slider from './Slider.svelte'
   import VectorView from './VectorView.svelte'
 
@@ -60,6 +63,13 @@
   // Size of the frames sent to the models; each scales them to its own input.
   const MODEL_FRAME = [640, 480] as const
   const MAX_OUTPUT_WIDTH = 1920
+  // Random tiles measured for the fidelity readout: about 0.01 standard error.
+  const FIDELITY_SAMPLE = 500
+  // Optional smoothing of the features over time: a 67 ms time constant (two
+  // frames at 30 fps), skipped by any tile that changes by more than a tenth
+  // of the feature spread, so motion does not lag.
+  const SMOOTHING_MS = 67
+  const SMOOTHING_GATE = 0.1
 
   let video: HTMLVideoElement
   let cameraCanvas: HTMLCanvasElement
@@ -81,8 +91,9 @@
   let sizeIndex = $state(2)
   let nNeighbors = $state(15)
   let minDist = $state(0.1)
-  let epochs = $state(10)
-  let learningRate = $state(0.1)
+  let epochs = $state(30)
+  let learningRate = $state(0.05)
+  let smooth = $state(false)
   let colorSpace = $state<ColorSpace>('oklab')
   let spatialWeight = $state(0.15)
   let textureWeight = $state(1)
@@ -129,6 +140,7 @@
     points: number
     umapBackend: string
     snapBackend: string
+    fidelity: Fidelity | null
   } | null>(null)
 
   let running = false
@@ -199,6 +211,8 @@
   // previous one has finished, so frames are skipped rather than queued.
   async function run() {
     const layout = new Layout()
+    const fidelity = new FidelityWorker(FIDELITY_SAMPLE)
+    const smoother = new Smoother(SMOOTHING_MS, SMOOTHING_GATE)
     const ctx = new OffscreenCanvas(1, 1).getContext('2d', {
       willReadFrequently: true,
     })!
@@ -236,11 +250,6 @@
           ...featureGroups(params),
           ...fromModels.map((model) => model.group),
         ]
-        const features = concat([
-          tileFeatures(frame, params),
-          ...fromModels.map((model) => model.features),
-        ])
-        const t2 = performance.now()
         // Changes whenever a feature group joins, leaves or is reweighted.
         const newMix = JSON.stringify([
           params,
@@ -248,17 +257,35 @@
           metric,
           groups.map((group) => [group.label, group.names.length]),
         ])
+        const relayout = newMix !== mix
+        if (relayout || !smooth) smoother.reset()
+        const current = concat([
+          tileFeatures(frame, params),
+          ...fromModels.map((model) => model.features),
+        ])
+        const features = smooth ? smoother.next(current, t0) : current
+        const t2 = performance.now()
+        const solvedMetric = metric
         latest = await layout.solve(features, width, height, {
           metric,
           nNeighbors,
           minDist,
           epochs,
           learningRate,
-          relayout: newMix !== mix,
+          relayout,
           snapBackend,
         })
         mix = newMix
         solved = { features, groups }
+        fidelity.offer({
+          features: features.data,
+          dim: features.dim,
+          metric: solvedMetric,
+          embedding: latest.embedding,
+          cell: latest.cell,
+          width,
+          height,
+        })
         let offset = 0
         maps = groups.flatMap((group) => {
           const dim = group.names.length
@@ -289,12 +316,14 @@
           points: width * height,
           umapBackend: latest.umapBackend ?? '-',
           snapBackend: latest.snapBackend,
+          fidelity: fidelity.latest,
         }
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
     } finally {
       layout.dispose()
+      fidelity.dispose()
       for (const model of models.values()) model.dispose()
     }
   }
@@ -361,6 +390,14 @@
   })
 
   const ms = (value: number) => value.toFixed(1)
+  const estimate = (value?: Estimate) =>
+    value ? `${value.value.toFixed(2)} ± ${value.error.toFixed(2)}` : '-'
+  function fidelityHint(key: 'scatter' | 'grid'): string {
+    const text = HINTS[`${key}Fidelity`]
+    const fidelity = stats?.fidelity
+    if (!fidelity) return text
+    return `${text} Estimated from ${fidelity.sample} random tiles, ± one standard error. A random layout scores ${fidelity.chance[key].toPrecision(2)}.`
+  }
 </script>
 
 <svelte:window
@@ -593,6 +630,11 @@
           min={0.01}
           bind:value={learningRate}
         />
+        <Field
+          label="Smooth features"
+          hint={HINTS.smooth}
+          bind:enabled={smooth}
+        />
         <Field label="Snap backend" hint={HINTS.snapBackend}>
           {#snippet children(control)}
             <select {...control} bind:value={snapBackend}>
@@ -663,7 +705,7 @@
           Stats
         </summary>
         <dl
-          class="mt-3 grid w-fit grid-cols-[auto_auto] gap-x-8 gap-y-1 text-sm tabular-nums *:odd:text-muted *:even:text-right"
+          class="relative mt-3 grid w-fit grid-cols-[auto_auto] gap-x-8 gap-y-1 text-sm tabular-nums *:odd:text-muted *:even:text-right"
         >
           <dt>Capture</dt>
           <dd>{ms(stats.timings.capture)} ms</dd>
@@ -679,6 +721,16 @@
           <dd>{ms(stats.timings.draw)} ms</dd>
           <dt>Solves / s</dt>
           <dd>{stats.solvesPerSecond.toFixed(1)}</dd>
+          <dt class="flex items-center gap-0.5">
+            Scatter fidelity
+            <Info label="Scatter fidelity" text={fidelityHint('scatter')} />
+          </dt>
+          <dd>{estimate(stats.fidelity?.scatter)}</dd>
+          <dt class="flex items-center gap-0.5">
+            Grid fidelity
+            <Info label="Grid fidelity" text={fidelityHint('grid')} />
+          </dt>
+          <dd>{estimate(stats.fidelity?.grid)}</dd>
           <dt>Points</dt>
           <dd>{stats.points}</dd>
           <dt>UMAP backend</dt>

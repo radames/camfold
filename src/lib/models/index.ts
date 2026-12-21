@@ -2,14 +2,17 @@ import type { DenseMap } from '../dense'
 
 /**
  * The models that can run. `gain` brings a model's output to about the scale
- * of OKLab colour, where two unrelated tiles are typically 0.15 apart, so that
- * a weight of 1 gives the model about as much say as colour has.
+ * of OKLab colour, so that a weight of 1 gives the model about as much say as
+ * colour has: measured at 64 x 48 tiles of a person in front of a wall, two
+ * random tiles are a median 0.3 apart in colour, and 0.25 to 0.3 apart in
+ * segmentation, depth and DINO after their gains. Pose, hands and face were
+ * not measured.
  */
 export const MODELS = {
   segmentation: { label: 'Segmentation', gain: 0.2 },
-  depth: { label: 'Depth', gain: 2 },
-  dinov2: { label: 'DINOv2', gain: 0.035 },
-  dinov3: { label: 'DINOv3', gain: 0.035 },
+  depth: { label: 'Depth', gain: 0.3 },
+  dinov2: { label: 'DINOv2', gain: 0.25 },
+  dinov3: { label: 'DINOv3', gain: 0.25 },
   pose: { label: 'Pose', gain: 0.2 },
   hands: { label: 'Hands', gain: 0.2 },
   face: { label: 'Face', gain: 0.2 },

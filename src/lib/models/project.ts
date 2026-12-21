@@ -2,9 +2,10 @@
  * Projects sets of vectors onto their top-k principal subspace. The subspace
  * is tracked by subspace iteration, warm-started from the previous basis and
  * refined by one step every few calls, so most calls pay for a single
- * [n x dim] @ [dim x k] product. Distances after projection depend only on
- * the subspace, not on the basis chosen within it, so the output stays
- * comparable from call to call without any sign or order fixing.
+ * [n x dim] @ [dim x k] product. Distances after projection are the vectors'
+ * own distances within the subspace: they do not depend on the basis chosen
+ * within it or on the mean that is subtracted, and are not rescaled, so they
+ * stay comparable from call to call without any sign or order fixing.
  */
 export class Projector {
   private basis: Float32Array | null = null
@@ -15,7 +16,7 @@ export class Projector {
     readonly refreshEvery = 10,
   ) {}
 
-  /** Projects [n * dim] vectors to [n * k], scaled to a mean squared length of 1. */
+  /** Projects [n * dim] vectors, less their mean, to [n * k]. */
   project(data: Float32Array, dim: number): Float32Array {
     const n = data.length / dim
     const k = this.k
@@ -37,13 +38,7 @@ export class Projector {
       orthonormalise(v, dim, k)
     }
     this.basis = v
-
-    const y = matmul(x, v, n, dim, k)
-    let squares = 0
-    for (let i = 0; i < y.length; i++) squares += y[i] * y[i]
-    const scale = 1 / Math.sqrt(squares / n || 1)
-    for (let i = 0; i < y.length; i++) y[i] *= scale
-    return y
+    return matmul(x, v, n, dim, k)
   }
 }
 

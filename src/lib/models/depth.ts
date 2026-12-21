@@ -8,8 +8,13 @@ const WIDTH = 336
 const HEIGHT = 252
 
 /**
- * Relative depth per pixel, scaled so that every frame spans 0 to 1: the
- * model gives no absolute distance.
+ * Relative inverse depth per pixel, larger for nearer, as the model gives it.
+ * The model is trained up to an unknown scale and shift per image, so it
+ * gives no absolute distance. The shift does not change distances between
+ * tiles, and the scale is kept: stretching each frame to span 0 to 1 made a
+ * flat test card look nearly as deep as a person in front of a wall, whose
+ * raw depths spread 7 times as far, and let a few extreme pixels set the
+ * scale of every frame.
  */
 export async function load(): Promise<Model> {
   const run = await loadVision(
@@ -22,15 +27,6 @@ export async function load(): Promise<Model> {
   return async (image) => {
     const { predicted_depth: depth } = await run(image)
     const [height, width] = depth.dims.slice(-2)
-    const data = floats(depth).slice()
-    let low = Infinity
-    let high = -Infinity
-    for (const value of data) {
-      low = Math.min(low, value)
-      high = Math.max(high, value)
-    }
-    const scale = high > low ? 1 / (high - low) : 0
-    for (let i = 0; i < data.length; i++) data[i] = (data[i] - low) * scale
-    return { data, dim: 1, width, height }
+    return { data: floats(depth).slice(), dim: 1, width, height }
   }
 }

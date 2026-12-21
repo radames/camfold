@@ -1,10 +1,15 @@
 import { checkWebGPUAvailable, UMAP, type UMAPMetric } from '@radames/umap-gpu'
-import type { Features } from './dense'
+import { meanDistance, spread, type Features } from './dense'
 import { Snapper, type SnapBackend } from './snap'
 
 // Epochs of the one solve that lays the points out again after the features
 // change. UMAP's own default for a full fit is 200 to 500.
 const RELAYOUT_EPOCHS = 200
+// While the scene changes, the learning rate is this many times the mean
+// distance the points moved since the previous solve, as a fraction of the
+// spread, up to the ceiling. A camera cut moves them by about the spread.
+const CHANGE_GAIN = 2
+const MAX_LEARNING_RATE = 0.5
 const RETRY_DELAY_MS = 250
 
 export type { UMAPMetric }
@@ -16,11 +21,11 @@ export interface LayoutParams {
   minDist: number
   epochs: number
   /**
-   * Learning rate of warm-started solves; the first solve uses 1. Each solve
-   * restarts UMAP's learning-rate schedule: at 1.0 a static scene still moved
-   * points ~6 grid cells per solve, while 0.1 cuts that to under one cell and
-   * sorts better, at the cost of taking ~10 solves to settle after a large
-   * scene change.
+   * Learning rate of warm-started solves of a still scene; the first solve
+   * uses 1. Each solve restarts UMAP's learning-rate schedule, so a high rate
+   * keeps moving the points of a still scene, and a low one takes many solves
+   * to settle after a large change. The rate therefore rises with the change
+   * in the features since the previous solve, up to 0.5.
    */
   learningRate: number
   /**
@@ -62,6 +67,7 @@ export class Layout {
   private snapper = new Snapper()
   private umap: UMAP | null = null
   private cell: Int32Array | null = null
+  private features: Features | null = null
   private size = ''
 
   async solve(
@@ -103,6 +109,8 @@ export class Layout {
 
     const t0 = performance.now()
     // The k-NN graph is rebuilt every solve, since the features have changed.
+    // Keeping it for a few solves nearly doubles the solve rate, but leaves
+    // the layout behind a moving scene.
     const previous = umap.embedding
     const relayout = previous !== null && params.relayout
     const epochs = relayout ? RELAYOUT_EPOCHS : params.epochs
@@ -112,8 +120,10 @@ export class Layout {
       minDist: params.minDist,
       nEpochs: epochs,
       init: previous ?? 'spectral',
-      learningRate: previous && !relayout ? params.learningRate : 1,
+      learningRate:
+        previous && !relayout ? this.learningRate(features, params) : 1,
     })
+    this.features = { data: features.data.slice(), dim: features.dim }
     await umap.initializeFit(features)
     const t1 = performance.now()
     await umap.step(epochs)
@@ -145,11 +155,23 @@ export class Layout {
     this.snapper.dispose()
   }
 
+  /** The still-scene rate, raised in proportion to the change in features. */
+  private learningRate(features: Features, params: LayoutParams): number {
+    const last = this.features
+    if (last?.dim !== features.dim) return MAX_LEARNING_RATE
+    const change = meanDistance(last, features) / spread(features)
+    return Math.max(
+      params.learningRate,
+      Math.min(MAX_LEARNING_RATE, CHANGE_GAIN * change),
+    )
+  }
+
   /** Drops both warm starts; needed when the number of points changes. */
   private reset(): void {
     this.umap?.dispose()
     this.umap = null
     this.cell = null
+    this.features = null
     this.size = ''
   }
 }
