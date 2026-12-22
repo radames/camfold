@@ -104,16 +104,18 @@ export function concat(groups: Features[]): Features {
 export function spread(features: Features): number {
   const { data, dim } = features
   const n = data.length / dim
-  let variance = 0
-  for (let d = 0; d < dim; d++) {
-    let sum = 0
-    let squares = 0
-    for (let i = d; i < data.length; i += dim) {
-      sum += data[i]
-      squares += data[i] * data[i]
+  // Point by point, the order of memory, which is faster for long vectors.
+  const sums = new Float64Array(dim)
+  const squares = new Float64Array(dim)
+  for (let i = 0; i < data.length; i += dim) {
+    for (let d = 0; d < dim; d++) {
+      const value = data[i + d]
+      sums[d] += value
+      squares[d] += value * value
     }
-    variance += squares / n - (sum / n) ** 2
   }
+  let variance = 0
+  for (let d = 0; d < dim; d++) variance += squares[d] / n - (sums[d] / n) ** 2
   return Math.sqrt(2 * variance)
 }
 

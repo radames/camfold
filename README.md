@@ -39,8 +39,8 @@ The models are fetched from the Hugging Face hub and the MediaPipe wasm files fr
 `src/lib` is in three layers, and only the last knows about the webcam:
 
 - `dense.ts`: the `Features` and `DenseMap` types, `resample`, `weighted` and `concat` to turn any feature map into weighted per-tile vectors, and `Smoother` to average them over time.
-- `layout.ts`: `Layout` takes one vector per point and returns UMAP positions and grid cells, warm-started from its previous solve. `snap.ts` is the ShuffleSnap half on its own.
-- `models/`: `ModelWorker` runs a model in a worker, one `ImageBitmap` in and one `DenseMap` out. `LiveModel` wraps it for a realtime loop. Each model is one file; to add one, write its file and add a line to `MODELS` in `models/index.ts` and to `LOADERS` in `models/worker.ts`.
+- `layout.ts`: `Layout` takes one vector per point and returns UMAP positions and grid cells, warm-started from its previous solve. `LayoutWorker` in `layoutWorker.ts` is the same in a worker, so that a realtime page keeps moving while it solves. `snap.ts` is the ShuffleSnap half on its own.
+- `models/`: `ModelWorker` runs a model in a worker, one `ImageBitmap` in and one `DenseMap` out. `LiveModel` wraps it for a realtime loop, and `tiles` gives its newest output as weighted per-tile vectors. Each model is one file; to add one, write its file and add a line to `MODELS` in `models/index.ts` and to `LOADERS` in `models/worker.ts`.
 - `features.ts`, `camera.ts`, `draw.ts` and `App.svelte`: the pixel features and the webcam demo.
 
 Laying out a still image by DINOv2 features, without the webcam parts:
@@ -65,6 +65,10 @@ const { embedding, cell } = await new Layout().solve(tiles, 32, 24, {
 ```
 
 The model workers need `worker: { format: 'es' }` and the `optimizeDeps.exclude` list in `vite.config.ts`.
+
+## Large grids
+
+The first layout of a grid of 128 x 96 or more starts from a layout of the same picture at 64 x 48, which is two to five times faster than UMAP's spectral start. `Layout` therefore takes the points of a large grid for the tiles of a picture, row by row. For any other points, turn this off by setting `COARSE_START_POINTS` in `layout.ts` to `Infinity`.
 
 ## Backends
 

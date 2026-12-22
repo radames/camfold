@@ -30,23 +30,32 @@ export function featureMap(
   }
   const range = max - min || 1
   const image = new ImageData(width, height)
+  const pixels = image.data
   // The jitter on every number puts zeros a hair below zero: not negative.
   const channels = dim <= 3 || min < -0.01 * max
   const hues = Array.from({ length: dim }, (_, j) => hue(j / dim))
   for (let i = 0; i < n; i++) {
     const at = i * features.dim + offset
-    const rgb = [0, 0, 0]
+    let r = 0
+    let g = 0
+    let b = 0
     if (channels) {
-      for (let c = 0; c < 3; c++) {
-        rgb[c] = (data[at + Math.min(c, dim - 1)] - min) / range
-      }
+      r = (data[at] - min) / range
+      g = (data[at + Math.min(1, dim - 1)] - min) / range
+      b = (data[at + Math.min(2, dim - 1)] - min) / range
     } else {
       for (let j = 0; j < dim; j++) {
         const value = data[at + j] / max
-        for (let c = 0; c < 3; c++) rgb[c] += value * hues[j][c]
+        const rgb = hues[j]
+        r += value * rgb[0]
+        g += value * rgb[1]
+        b += value * rgb[2]
       }
     }
-    image.data.set([rgb[0] * 255, rgb[1] * 255, rgb[2] * 255, 255], i * 4)
+    pixels[i * 4] = r * 255
+    pixels[i * 4 + 1] = g * 255
+    pixels[i * 4 + 2] = b * 255
+    pixels[i * 4 + 3] = 255
   }
   return image
 }

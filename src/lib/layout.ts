@@ -1,9 +1,16 @@
-import { checkWebGPUAvailable, UMAP, type UMAPMetric } from '@radames/umap-gpu'
-import { meanDistance, spread, type Features } from './dense'
+import {
+  checkWebGPUAvailable,
+  UMAP,
+  type UMAPInit,
+  type UMAPMetric,
+  type UMAPOptions,
+} from '@radames/umap-gpu'
+import { meanDistance, resample, spread, type Features } from './dense'
 import { Snapper, type SnapBackend } from './snap'
 
 // Epochs of the one solve that lays the points out again after the features
-// change. UMAP's own default for a full fit is 200 to 500.
+// change, and of a coarse start. UMAP's own default for a full fit is 200 to
+// 500.
 const RELAYOUT_EPOCHS = 200
 // While the scene changes, the learning rate is this many times the mean
 // distance the points moved since the previous solve, as a fraction of the
@@ -11,6 +18,15 @@ const RELAYOUT_EPOCHS = 200
 const CHANGE_GAIN = 2
 const MAX_LEARNING_RATE = 0.5
 const RETRY_DELAY_MS = 250
+// A spectral start takes seconds on a large grid. From this many points up, a
+// layout starts from a solve of a coarse grid instead; Infinity turns this off.
+// The first solves keep more neighbours that way. Later ones keep as many for
+// colour alone, but can keep somewhat fewer for long vectors.
+const COARSE_START_POINTS = 128 * 96
+const COARSE_GRID = { width: 64, height: 48 }
+// Side of the square that the tiles of one coarse tile start in; a layout is
+// 10 or more across.
+const COARSE_TILE_SIDE = 0.05
 
 export type { UMAPMetric }
 
@@ -22,10 +38,11 @@ export interface LayoutParams {
   epochs: number
   /**
    * Learning rate of warm-started solves of a still scene; the first solve
-   * uses 1. Each solve restarts UMAP's learning-rate schedule, so a high rate
-   * keeps moving the points of a still scene, and a low one takes many solves
-   * to settle after a large change. The rate therefore rises with the change
-   * in the features since the previous solve, up to 0.5.
+   * uses 1, or 0.5 from a coarse start. Each solve restarts UMAP's
+   * learning-rate schedule, so a high rate keeps moving the points of a still
+   * scene, and a low one takes many solves to settle after a large change. The
+   * rate therefore rises with the change in the features since the previous
+   * solve, up to 0.5.
    */
   learningRate: number
   /**
@@ -57,11 +74,69 @@ export interface Solve {
   snapBackend: SnapBackend
 }
 
+async function createUMAP(options?: UMAPOptions): Promise<UMAP> {
+  // 'auto' would run the k-NN search on the CPU at these sizes (a few dims,
+  // few thousand points), about 3x slower than on the GPU.
+  const gpu = await checkWebGPUAvailable()
+  return new UMAP({ seed: 1, backend: gpu ? 'gpu' : 'cpu', ...options })
+}
+
+/**
+ * Where the points start without a previous solve: on a large grid, where
+ * their part of the picture lies in a layout of the coarse grid.
+ */
+async function firstPositions(
+  features: Features,
+  width: number,
+  height: number,
+  params: LayoutParams,
+): Promise<UMAPInit> {
+  if (width * height < COARSE_START_POINTS) return 'spectral'
+  const coarse = resample(
+    { ...features, width, height },
+    COARSE_GRID.width,
+    COARSE_GRID.height,
+  )
+  const umap = await createUMAP({
+    metric: params.metric,
+    nNeighbors: params.nNeighbors,
+    minDist: params.minDist,
+    nEpochs: RELAYOUT_EPOCHS,
+  })
+  return upsample(await umap.fit_transform(coarse), width, height)
+}
+
+/** Gives every tile of a width x height grid the position of its coarse tile. */
+function upsample(
+  coarse: Float32Array,
+  width: number,
+  height: number,
+): Float32Array {
+  const positions = new Float32Array(width * height * 2)
+  for (let y = 0; y < height; y++) {
+    const cy = (y * COARSE_GRID.height) / height
+    for (let x = 0; x < width; x++) {
+      const cx = (x * COARSE_GRID.width) / width
+      const from = Math.floor(cy) * COARSE_GRID.width + Math.floor(cx)
+      const to = y * width + x
+      // Tiles at the very same point would have no direction to push each other
+      // in, so each is set off by its place within the coarse tile.
+      positions[to * 2] = coarse[from * 2] + COARSE_TILE_SIDE * (cx % 1)
+      positions[to * 2 + 1] = coarse[from * 2 + 1] + COARSE_TILE_SIDE * (cy % 1)
+    }
+  }
+  return positions
+}
+
 /**
  * Lays width * height points out with UMAP and snaps them onto a width x
  * height grid with ShuffleSnap. Point i is taken to be the same thing from
  * one solve to the next: each solve starts from the previous positions and
  * cells, so a slowly changing input gives a slowly changing grid.
+ *
+ * From COARSE_START_POINTS up, the points must also be the tiles of a width x
+ * height picture, row by row: the first solve starts from a coarser version
+ * of that picture.
  */
 export class Layout {
   private snapper = new Snapper()
@@ -99,19 +174,15 @@ export class Layout {
       this.reset()
       this.size = `${width}x${height}`
     }
-    if (!this.umap) {
-      // 'auto' would run the k-NN search on the CPU at these sizes (a few
-      // dims, few thousand points), about 3x slower than on the GPU.
-      const gpu = await checkWebGPUAvailable()
-      this.umap = new UMAP({ seed: 1, backend: gpu ? 'gpu' : 'cpu' })
-    }
-    const umap = this.umap
 
     const t0 = performance.now()
+    const previous = this.umap?.embedding ?? null
+    const init =
+      previous ?? (await firstPositions(features, width, height, params))
+    const umap = (this.umap ??= await createUMAP())
     // The k-NN graph is rebuilt every solve, since the features have changed.
     // Keeping it for a few solves nearly doubles the solve rate, but leaves
     // the layout behind a moving scene.
-    const previous = umap.embedding
     const relayout = previous !== null && params.relayout
     const epochs = relayout ? RELAYOUT_EPOCHS : params.epochs
     umap.setParams({
@@ -119,9 +190,11 @@ export class Layout {
       nNeighbors: params.nNeighbors,
       minDist: params.minDist,
       nEpochs: epochs,
-      init: previous ?? 'spectral',
+      init,
       learningRate:
-        previous && !relayout ? this.learningRate(features, params) : 1,
+        init === 'spectral' || relayout
+          ? 1
+          : this.learningRate(features, params),
     })
     this.features = { data: features.data.slice(), dim: features.dim }
     await umap.initializeFit(features)
@@ -155,10 +228,14 @@ export class Layout {
     this.snapper.dispose()
   }
 
-  /** The still-scene rate, raised in proportion to the change in features. */
+  /**
+   * The still-scene rate, raised in proportion to the change in features, or
+   * the ceiling when there is nothing to compare them with. That is so after a
+   * coarse start, where a rate of 1 would undo much of the arrangement.
+   */
   private learningRate(features: Features, params: LayoutParams): number {
     const last = this.features
-    if (last?.dim !== features.dim) return MAX_LEARNING_RATE
+    if (!last || last.dim !== features.dim) return MAX_LEARNING_RATE
     const change = meanDistance(last, features) / spread(features)
     return Math.max(
       params.learningRate,

@@ -1,4 +1,4 @@
-import type { DenseMap } from '../dense'
+import { resample, weighted, type DenseMap, type Features } from '../dense'
 
 /**
  * The models that can run. `gain` brings a model's output to about the scale
@@ -59,7 +59,7 @@ export class ModelWorker {
 
 /**
  * Keeps the newest output of a model for a realtime loop that must not wait
- * for it: offer it a frame on every pass, and read `latest`.
+ * for it: offer it a frame on every pass, and read `latest` or `tiles`.
  */
 export class LiveModel {
   latest: DenseMap | null = null
@@ -68,6 +68,13 @@ export class LiveModel {
   error = ''
   private worker: ModelWorker
   private busy = false
+  private cached: {
+    map: DenseMap
+    width: number
+    height: number
+    weight: number
+    tiles: Features
+  } | null = null
 
   constructor(key: ModelKey) {
     this.worker = new ModelWorker(key)
@@ -88,6 +95,29 @@ export class LiveModel {
         this.error = err instanceof Error ? err.message : String(err)
       })
       .finally(() => (this.busy = false))
+  }
+
+  /**
+   * The newest output as weighted features of width x height tiles, or null
+   * before the first one. The loop can pass many times between two outputs,
+   * so the same tiles are returned until something changes: do not write to
+   * them.
+   */
+  tiles(width: number, height: number, weight: number): Features | null {
+    const map = this.latest
+    if (!map) return null
+    const { cached } = this
+    if (
+      cached?.map === map &&
+      cached.width === width &&
+      cached.height === height &&
+      cached.weight === weight
+    ) {
+      return cached.tiles
+    }
+    const tiles = weighted(resample(map, width, height), weight)
+    this.cached = { map, width, height, weight, tiles }
+    return tiles
   }
 
   dispose(): void {

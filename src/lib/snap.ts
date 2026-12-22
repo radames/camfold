@@ -1,5 +1,12 @@
-import { Grid } from 'shufflesnap'
-import { assign as assignWebGPU, getDevice } from 'shufflesnap/webgpu'
+import {
+  buildSchedule,
+  Grid,
+  normalizePoints,
+  PRESETS,
+  randomCells,
+  toFlatPoints,
+} from 'shufflesnap'
+import { getDevice, runSchedule } from 'shufflesnap/webgpu'
 import type { SnapRequest, SnapResponse } from './snap.worker'
 
 export type SnapBackend = 'webgpu' | 'cpu'
@@ -9,8 +16,11 @@ const SEED = 1
 // The CPU snap blocks its worker, so it gets a time budget. At 64x48 no
 // preset finishes within it; 'fast' got noticeably closer to a finished snap
 // than 'balanced' in the same time. The WebGPU snap has no budget and always
-// runs its full schedule.
+// finishes its schedule.
 const CPU_TIME_BUDGET_S = 0.02
+// From the cells of the previous solve, points mostly have a short way to go:
+// the longest strides and the last rounds would hardly move any of them.
+const WARM_SCHEDULE = { startStride: 16, finalRounds: 4 }
 
 /** Snaps points to a width x height grid, on the GPU or in a CPU worker. */
 export class Snapper {
@@ -60,14 +70,22 @@ export class Snapper {
     if (this.grid?.width !== width || this.grid.height !== height) {
       this.grid = Grid.rectangle(width, height)
     }
-    const result = await assignWebGPU(points, {
-      grid: this.grid,
-      init: init ?? 'random',
-      preset: PRESET,
-      seed: SEED,
-      device: await (this.device ??= getDevice()),
+    const { grid } = this
+    // The steps of shufflesnap's own assign(), which takes a preset but not a
+    // schedule.
+    const { window, ratio } = PRESETS[PRESET]
+    const schedule = buildSchedule(width, height, {
+      window,
+      schedule: 'geometric',
+      ratio,
+      ...(init && WARM_SCHEDULE),
     })
-    return result.cell
+    const target = normalizePoints(toFlatPoints(points), grid)
+    const cell = init?.slice() ?? randomCells(grid.nCells, grid.nCells, SEED)
+    const device = await (this.device ??= getDevice())
+    // Improves `cell` in place.
+    await runSchedule(device, target, grid, cell, schedule, { window })
+    return cell
   }
 
   private cpu(

@@ -1,3 +1,4 @@
+import { cbrt } from './cbrt'
 import { jitter, type FeatureGroup, type Features } from './dense'
 
 export type ColorSpace = 'oklab' | 'rgb' | 'lightness' | 'chroma' | 'none'
@@ -206,27 +207,30 @@ function edges(
   out[o + 2] = weight * strength
 }
 
-/** OKLab lightness of every pixel. */
+let lightnessBuffer = new Float32Array(0)
+
+/** OKLab lightness of every pixel, in a buffer reused by the next call. */
 function frameLightness(frame: ImageData): Float32Array {
   const { data: rgba } = frame
-  const out = new Float32Array(rgba.length / 4)
-  for (let i = 0; i < out.length; i++) {
-    out[i] = oklab(
+  const n = rgba.length / 4
+  if (lightnessBuffer.length !== n) lightnessBuffer = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    lightnessBuffer[i] = oklab(
       SRGB_TO_LINEAR[rgba[i * 4]],
       SRGB_TO_LINEAR[rgba[i * 4 + 1]],
       SRGB_TO_LINEAR[rgba[i * 4 + 2]],
     )[0]
   }
-  return out
+  return lightnessBuffer
 }
 
 const LAB = new Float32Array(3)
 
 /** OKLab of a linear-light sRGB colour, in a buffer reused by the next call. */
 function oklab(r: number, g: number, b: number): Float32Array {
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  const l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
   LAB[0] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
   LAB[1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
   LAB[2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s

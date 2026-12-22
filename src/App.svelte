@@ -4,9 +4,7 @@
   import { captureBitmap, captureFrame, openCamera } from './lib/camera'
   import {
     concat,
-    resample,
     Smoother,
-    weighted,
     type FeatureGroup,
     type Features,
   } from './lib/dense'
@@ -20,9 +18,9 @@
   } from './lib/features'
   import { featureMap } from './lib/featureMap'
   import { FidelityWorker, type Estimate, type Fidelity } from './lib/fidelity'
-  import { Layout, type Solve, type Timings } from './lib/layout'
+  import type { Solve, Timings, UMAPMetric } from './lib/layout'
+  import { LayoutWorker } from './lib/layoutWorker'
   import { LiveModel, MODELS, type ModelKey } from './lib/models'
-  import type { UMAPMetric } from './lib/layout'
   import type { SnapBackend } from './lib/snap'
   import About from './About.svelte'
   import FeatureMaps from './FeatureMaps.svelte'
@@ -143,6 +141,10 @@
     fidelity: Fidelity | null
   } | null>(null)
 
+  // Measuring fidelity keeps a CPU core busy, so it runs only while Stats is
+  // open.
+  let statsOpen = $state(false)
+
   let running = false
   let stream: MediaStream | null = null
   let latest: Solve | null = null
@@ -193,14 +195,14 @@
       model.offer(() => captureBitmap(video, modelCtx, ...MODEL_FRAME))
       modelStatus[key] =
         model.error || (model.latest ? `${model.ms.toFixed(0)} ms` : 'loading')
-      if (model.latest) {
-        const tiles = resample(model.latest, width, height)
+      const tiles = model.tiles(width, height, weight * MODELS[key].gain)
+      if (tiles) {
         groups.push({
           group: {
             label: MODELS[key].label,
             names: Array.from({ length: tiles.dim }, (_, i) => `${i + 1}`),
           },
-          features: weighted(tiles, weight * MODELS[key].gain),
+          features: tiles,
         })
       }
     }
@@ -210,7 +212,7 @@
   // Latest frame wins: each solve starts from the newest camera frame once the
   // previous one has finished, so frames are skipped rather than queued.
   async function run() {
-    const layout = new Layout()
+    const layout = new LayoutWorker()
     const fidelity = new FidelityWorker(FIDELITY_SAMPLE)
     const smoother = new Smoother(SMOOTHING_MS, SMOOTHING_GATE)
     const ctx = new OffscreenCanvas(1, 1).getContext('2d', {
@@ -222,8 +224,11 @@
     running = true
     try {
       while (running) {
-        if (frozen && latest) {
+        // No animation frames come while the page is hidden, so this also
+        // pauses the loop until it is shown again.
+        if ((frozen && latest) || document.hidden) {
           await new Promise(requestAnimationFrame)
+          last = performance.now()
           continue
         }
         const [width, height] = SIZES[sizeIndex]
@@ -277,15 +282,20 @@
         })
         mix = newMix
         solved = { features, groups }
-        fidelity.offer({
-          features: features.data,
-          dim: features.dim,
-          metric: solvedMetric,
-          embedding: latest.embedding,
-          cell: latest.cell,
-          width,
-          height,
-        })
+        if (statsOpen) {
+          fidelity.offer({
+            features: features.data,
+            dim: features.dim,
+            metric: solvedMetric,
+            embedding: latest.embedding,
+            cell: latest.cell,
+            width,
+            height,
+          })
+        } else {
+          // So that Stats does not open with an old reading.
+          fidelity.latest = null
+        }
         let offset = 0
         maps = groups.flatMap((group) => {
           const dim = group.names.length
@@ -700,7 +710,7 @@
     {/if}
 
     {#if stats}
-      <details>
+      <details bind:open={statsOpen}>
         <summary
           class="w-fit cursor-pointer text-sm text-muted hover:text-fg pointer-coarse:py-3"
         >
