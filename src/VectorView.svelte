@@ -21,10 +21,9 @@
       <figure class="space-y-1.5">
         <ol class="flex h-12 gap-px">
           {#each group.names as name, i (i)}
-            {@const value = group.values[i]}
+            {const value = $derived(group.values[i])}
             <li
-              class="w-2"
-              class:negative={value < 0}
+              class={['w-2', value < 0 && 'negative']}
               style:--size={Math.abs(value) / largest}
               title="{name}: {value.toFixed(4)}"
             ></li>

@@ -1,14 +1,10 @@
 <script lang="ts">
   let { maps }: { maps: { label: string; image: ImageData }[] } = $props()
 
-  function paint(canvas: HTMLCanvasElement, image: ImageData) {
-    const draw = (image: ImageData) => {
-      canvas.width = image.width
-      canvas.height = image.height
-      canvas.getContext('2d')!.putImageData(image, 0, 0)
-    }
-    draw(image)
-    return { update: draw }
+  const paint = (image: ImageData) => (canvas: HTMLCanvasElement) => {
+    canvas.width = image.width
+    canvas.height = image.height
+    canvas.getContext('2d')!.putImageData(image, 0, 0)
   }
 </script>
 
@@ -20,7 +16,7 @@
   {#each maps as map (map.label)}
     <figure class="relative w-1/4 border-t-2 border-l-2 border-black">
       <canvas
-        use:paint={map.image}
+        {@attach paint(map.image)}
         class="block w-full [image-rendering:pixelated]"
       ></canvas>
       <figcaption
