@@ -35,7 +35,6 @@ export const HINTS = {
   face: `How much of each tile is the face, brows, eyes, irises, lips or open mouth of one face, inside the outlines MediaPipe draws. Left and right are not told apart, so both eyes sort together. ${MODEL}`,
   freeze:
     'Stops solving and keeps the current layout; the live video is still drawn through it. The grid size is fixed while frozen.',
-  tile: 'Pixels per tile side when drawing: 1 shows each tile as one colour, more shows its own pixels. It changes the picture only, not the sorting.',
   scatterFidelity:
     "Share of each tile's 8 nearest tiles in feature space, by the chosen metric, that are also its 8 nearest in the UMAP scatter: 1 keeps them all. It is measured beside the loop and can trail it by a solve or more.",
   gridFidelity:

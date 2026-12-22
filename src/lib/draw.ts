@@ -11,8 +11,6 @@ export interface Brush {
 }
 
 export interface DrawOptions {
-  /** Side of each tile in output pixels; 1 draws one colour per cell. */
-  block: number
   /**
    * Where each tile is drawn: 0 where the camera saw it, 0.5 at its UMAP
    * position, 1 in its sorted cell.
@@ -22,8 +20,8 @@ export interface DrawOptions {
   brush: Brush | null
 }
 
-// Coarse grids are drawn enlarged to at least this width, so tiles in flight
-// can sit between cells.
+// Each tile is drawn in one colour. Coarse grids are drawn enlarged to at least
+// this width, so tiles in flight can sit between cells.
 const MIN_OUTPUT_WIDTH = 640
 // Little-endian RGBA, as ImageData stores it.
 const BLACK = 0xff000000
@@ -47,18 +45,15 @@ export class Renderer {
     outputCanvas: HTMLCanvasElement,
     video: HTMLVideoElement,
     solve: Solve,
-    { block, fly, brush }: DrawOptions,
+    { fly, brush }: DrawOptions,
   ): void {
     const { width, height } = solve
-    const srcWidth = width * block
-    const srcHeight = height * block
-    const zoom = Math.max(1, Math.ceil(MIN_OUTPUT_WIDTH / srcWidth))
-    const size = block * zoom
+    const size = Math.max(1, Math.ceil(MIN_OUTPUT_WIDTH / width))
     const outWidth = width * size
     const outHeight = height * size
-    resize(cameraCanvas, srcWidth, srcHeight)
+    resize(cameraCanvas, width, height)
     resize(outputCanvas, outWidth, outHeight)
-    const live = captureFrame(video, this.capture, srcWidth, srcHeight)
+    const live = captureFrame(video, this.capture, width, height)
     if (this.out?.width !== outWidth || this.out.height !== outHeight) {
       this.out = new ImageData(outWidth, outHeight)
     }
@@ -72,28 +67,14 @@ export class Renderer {
     const n = width * height
     for (let i = 0; i < n; i++) {
       const dim = selected !== null && selected[i] === 0
-      const shift = dim ? 2 : 0
-      const mask = dim ? 0x3f3f3f : 0xffffff
-      const fromX = (i % width) * block
-      const fromY = ((i / width) | 0) * block
+      // The camera image is dimmed in place.
+      if (dim) src[i] = ((src[i] >>> 2) & 0x3f3f3f) | BLACK
+      const colour = src[i] | BLACK
       const toX = Math.round(positions[i * 2] * size)
       const toY = Math.round(positions[i * 2 + 1] * size)
       for (let row = 0; row < size; row++) {
-        const from = (fromY + ((row / zoom) | 0)) * srcWidth + fromX
         const to = (toY + row) * outWidth + toX
-        for (let col = 0; col < size; col++) {
-          dst[to + col] =
-            ((src[from + ((col / zoom) | 0)] >>> shift) & mask) | BLACK
-        }
-      }
-      // The camera image is dimmed in place, after its tile has been copied.
-      if (dim) {
-        for (let row = 0; row < block; row++) {
-          const from = (fromY + row) * srcWidth + fromX
-          for (let col = 0; col < block; col++) {
-            src[from + col] = ((src[from + col] >>> 2) & 0x3f3f3f) | BLACK
-          }
-        }
+        dst.fill(colour, to, to + size)
       }
     }
     cameraCanvas.getContext('2d')!.putImageData(live, 0, 0)

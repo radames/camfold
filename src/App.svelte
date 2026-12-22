@@ -60,7 +60,6 @@
   type FeatureKey = 'colour' | 'spatial' | 'texture' | 'edges' | ModelKey
   // Size of the frames sent to the models; each scales them to its own input.
   const MODEL_FRAME = [640, 480] as const
-  const MAX_OUTPUT_WIDTH = 1920
   // Random tiles measured for the fidelity readout: about 0.01 standard error.
   const FIDELITY_SAMPLE = 500
   // Optional smoothing of the features over time: a 67 ms time constant (two
@@ -117,7 +116,6 @@
   let metric = $state<UMAPMetric>('euclidean')
   let snapBackend = $state<SnapBackend>(navigator.gpu ? 'webgpu' : 'cpu')
   let frozen = $state(false)
-  let tile = $state(1)
   let fly = $state(1)
   const flyStop = $derived(
     fly === 0
@@ -127,9 +125,6 @@
         : fly === 1
           ? 'grid'
           : fly.toFixed(2),
-  )
-  const block = $derived(
-    Math.min(tile, Math.floor(MAX_OUTPUT_WIDTH / SIZES[sizeIndex][0])),
   )
 
   let stats = $state<{
@@ -344,11 +339,7 @@
     if (!running) return
     if (latest) {
       const t0 = performance.now()
-      renderer.draw(cameraCanvas, canvas, video, latest, {
-        block,
-        fly,
-        brush,
-      })
+      renderer.draw(cameraCanvas, canvas, video, latest, { fly, brush })
       drawMs = performance.now() - t0
     }
     requestAnimationFrame(render)
@@ -667,15 +658,6 @@
           View
         </legend>
         <Field label="Freeze map" hint={HINTS.freeze} bind:enabled={frozen} />
-        <Slider
-          label="Tile size"
-          hint={HINTS.tile}
-          min={1}
-          max={16}
-          step={1}
-          bind:value={tile}
-          output="{block} px"
-        />
       </fieldset>
     </div>
   </aside>
