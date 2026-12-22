@@ -32,7 +32,7 @@ export const HINTS = {
   dinov3: `The same from DINOv3, about three times slower than DINOv2. ${MODEL}`,
   pose: `How much of each tile is the head, torso, upper arm, forearm, hand, thigh, shin or foot of one person, as the pose model's bones and its person mask draw them. ${MODEL}`,
   hands: `How much of each tile is the palm, thumb or each finger of up to two hands, drawn half a finger's width around the bones. Left and right hands are not told apart. ${MODEL}`,
-  face: `How much of each tile is the face, brows, eyes, irises, lips or open mouth of one face, inside the outlines MediaPipe draws. Left and right are not told apart, so both eyes sort together. ${MODEL}`,
+  face: `How much of each tile is the face, brows, eyes, irises, lips or open mouth of up to four faces, inside the outlines MediaPipe draws. Left and right are not told apart, nor one face from another, so all eyes sort together. ${MODEL}`,
   freeze:
     'Stops solving and keeps the current layout; the live video is still drawn through it. The grid size is fixed while frozen.',
   scatterFidelity:

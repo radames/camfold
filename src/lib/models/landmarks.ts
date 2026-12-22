@@ -28,6 +28,7 @@ const IRIS = 3
 const LIPS = 4
 const MOUTH = 5
 const FACE_DIM = 6
+const MAX_FACES = 4
 
 // Part of each of the 21 hand landmarks: palm (wrist, thumb base and
 // knuckles), then thumb to little finger. A bone takes the part of its
@@ -103,11 +104,16 @@ export async function load(kind: 'pose' | 'hands' | 'face'): Promise<Model> {
   const { fileset, options } = await taskArguments(
     'MediaPipe-FaceLandmarker/resolve/main/face_landmarker.task',
   )
-  const task = await FaceLandmarker.createFromOptions(fileset, options)
+  const task = await FaceLandmarker.createFromOptions(fileset, {
+    ...options,
+    numFaces: MAX_FACES,
+  })
   return (image) => {
     const labels = blank()
-    const [face] = task.detectForVideo(image, performance.now()).faceLandmarks
-    if (face) faceParts(labels, face)
+    for (const face of task.detectForVideo(image, performance.now())
+      .faceLandmarks) {
+      faceParts(labels, face)
+    }
     return toMap(labels, FACE_DIM)
   }
 }
