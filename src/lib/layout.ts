@@ -12,11 +12,19 @@ import { Snapper, type SnapBackend } from './snap'
 // change, and of a coarse start. UMAP's own default for a full fit is 200 to
 // 500.
 const RELAYOUT_EPOCHS = 200
-// While the scene changes, the learning rate is this many times the mean
-// distance the points moved since the previous solve, as a fraction of the
-// spread, up to the ceiling. A camera cut moves them by about the spread.
-const CHANGE_GAIN = 2
+// While the scene changes, the learning rate is the mean distance the points
+// moved since the previous solve, as a fraction of the spread, up to this
+// ceiling. A camera cut moves them by about the spread. A coarse start uses the
+// ceiling too: a rate of 1 would undo much of its arrangement.
 const MAX_LEARNING_RATE = 0.5
+// On a large grid the neighbour search takes most of a solve, so most solves
+// only refine the previous neighbours, in this many rounds.
+const REFINE_ROUNDS = 4
+// While the scene moves, refined neighbours miss more of the true ones with
+// every solve. So one in this many solves searches in full, and so does any
+// for which the points moved by more than this fraction of the spread.
+const SOLVES_PER_SEARCH = 5
+const SEARCH_CHANGE = 0.5
 const RETRY_DELAY_MS = 250
 // A spectral start takes seconds on a large grid. From this many points up, a
 // layout starts from a solve of a coarse grid instead; Infinity turns this off.
@@ -78,7 +86,12 @@ async function createUMAP(options?: UMAPOptions): Promise<UMAP> {
   // 'auto' would run the k-NN search on the CPU at these sizes (a few dims,
   // few thousand points), about 3x slower than on the GPU.
   const gpu = await checkWebGPUAvailable()
-  return new UMAP({ seed: 1, backend: gpu ? 'gpu' : 'cpu', ...options })
+  return new UMAP({
+    seed: 1,
+    backend: gpu ? 'gpu' : 'cpu',
+    graphBackend: 'gpu',
+    ...options,
+  })
 }
 
 /**
@@ -144,6 +157,8 @@ export class Layout {
   private cell: Int32Array | null = null
   private features: Features | null = null
   private size = ''
+  private solves = 0
+  private disposed = false
 
   async solve(
     features: Features,
@@ -154,6 +169,7 @@ export class Layout {
     try {
       return await this.run(features, width, height, params)
     } catch (err) {
+      if (this.disposed) throw err
       // The browser can take the GPU device away at any time (memory
       // pressure, a driver reset, a sleeping laptop). The libraries ask for a
       // new one once they have seen the loss, which takes a moment.
@@ -179,25 +195,31 @@ export class Layout {
     const previous = this.umap?.embedding ?? null
     const init =
       previous ?? (await firstPositions(features, width, height, params))
-    const umap = (this.umap ??= await createUMAP())
-    // The k-NN graph is rebuilt every solve, since the features have changed.
-    // Keeping it for a few solves nearly doubles the solve rate, but leaves
-    // the layout behind a moving scene.
+    const umap = (this.umap ??= await createUMAP({ init }))
     const relayout = previous !== null && params.relayout
     const epochs = relayout ? RELAYOUT_EPOCHS : params.epochs
+    const change = this.change(features)
+    const search =
+      relayout ||
+      change > SEARCH_CHANGE ||
+      this.solves % SOLVES_PER_SEARCH === 0
+    this.solves++
     umap.setParams({
       metric: params.metric,
       nNeighbors: params.nNeighbors,
       minDist: params.minDist,
       nEpochs: epochs,
-      init,
       learningRate:
         init === 'spectral' || relayout
           ? 1
-          : this.learningRate(features, params),
+          : Math.max(params.learningRate, Math.min(MAX_LEARNING_RATE, change)),
     })
     this.features = { data: features.data.slice(), dim: features.dim }
-    await umap.initializeFit(features)
+    await umap.initializeFit(features, {
+      init: 'previous',
+      neighbors: search ? 'search' : 'refine',
+      refineRounds: REFINE_ROUNDS,
+    })
     const t1 = performance.now()
     await umap.step(epochs)
     const embedding = await umap.getEmbedding()
@@ -224,23 +246,19 @@ export class Layout {
   }
 
   dispose(): void {
+    this.disposed = true
     this.reset()
     this.snapper.dispose()
   }
 
   /**
-   * The still-scene rate, raised in proportion to the change in features, or
-   * the ceiling when there is nothing to compare them with. That is so after a
-   * coarse start, where a rate of 1 would undo much of the arrangement.
+   * Mean distance the points moved since the previous solve, as a fraction of
+   * their spread; Infinity when there is nothing to compare them with.
    */
-  private learningRate(features: Features, params: LayoutParams): number {
+  private change(features: Features): number {
     const last = this.features
-    if (!last || last.dim !== features.dim) return MAX_LEARNING_RATE
-    const change = meanDistance(last, features) / spread(features)
-    return Math.max(
-      params.learningRate,
-      Math.min(MAX_LEARNING_RATE, CHANGE_GAIN * change),
-    )
+    if (!last || last.dim !== features.dim) return Infinity
+    return meanDistance(last, features) / spread(features)
   }
 
   /** Drops both warm starts; needed when the number of points changes. */
