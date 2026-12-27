@@ -1,3 +1,19 @@
+---
+title: camfold
+emoji: 🪭
+colorFrom: gray
+colorTo: indigo
+sdk: static
+app_build_command: npm run build
+app_file: dist/index.html
+pinned: false
+short_description: Your webcam tiles, sorted live with UMAP and ShuffleSnap
+models:
+  - onnx-community/depth-anything-v2-small
+  - onnx-community/dinov2-with-registers-small
+  - onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX
+---
+
 # camfold
 
 A realtime webcam demo: each frame is cut into a grid of tiles, the tiles are laid out by similarity with UMAP, and the layout is snapped back onto the grid with ShuffleSnap. The result is the camera image sorted live: by colour, by texture and edges, or by what a vision model sees in each tile.
