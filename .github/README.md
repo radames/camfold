@@ -2,6 +2,8 @@
 
 A realtime webcam demo: each frame is cut into a grid of tiles, the tiles are laid out by similarity with UMAP, and the layout is snapped back onto the grid with ShuffleSnap. The result is the camera image sorted live: by colour, by texture and edges, or by what a vision model sees in each tile.
 
+https://github.com/user-attachments/assets/54577b5e-b94e-48fa-8d16-b136e5055ae7
+
 ## Run
 
 ```sh
