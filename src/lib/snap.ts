@@ -20,7 +20,7 @@ const SEED = 1
 const CPU_TIME_BUDGET_S = 0.02
 // From the cells of the previous solve, points mostly have a short way to go:
 // the longest strides and the last rounds would hardly move any of them.
-const WARM_SCHEDULE = { startStride: 16, finalRounds: 4 }
+const WARM_SCHEDULE = { startStride: 16, finalRounds: 2 }
 
 /** Snaps points to a width x height grid, on the GPU or in a CPU worker. */
 export class Snapper {

@@ -70,7 +70,7 @@ The model workers need `worker: { format: 'es' }` and the `optimizeDeps.exclude`
 
 The first layout of a grid of 128 x 96 or more starts from a layout of the same picture at 64 x 48, which is two to five times faster than UMAP's spectral start. `Layout` therefore takes the points of a large grid for the tiles of a picture, row by row. For any other points, turn this off by setting `COARSE_START_POINTS` in `layout.ts` to `Infinity`.
 
-Every solve after that starts from the last one. On a large grid most of its time goes into finding each tile's nearest neighbours, so four solves in five only refine the neighbours of the solve before, and the fifth searches in full. A cut searches in full at once. At 256 x 192 a refining solve takes well under half the time of a searching one, so the solve rate is uneven there. `REFINE_ROUNDS` and `SOLVES_PER_SEARCH` in `layout.ts` trade speed against how well the neighbours keep up with a fast-moving scene.
+Every solve after that starts from the last one. Up to 8 dimensions, which covers colour alone, every solve finds each tile's exact nearest neighbours. Longer vectors, such as those of the feature models, make that search slow on a large grid, so there four solves in five only refine the neighbours of the solve before, and the fifth searches in full. A cut searches in full at once. The solve rate is therefore uneven with long vectors. `REFINE_ROUNDS` and `SOLVES_PER_SEARCH` in `layout.ts` trade speed against how well the neighbours keep up with a fast-moving scene.
 
 ## Backends
 

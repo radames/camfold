@@ -17,8 +17,11 @@ const RELAYOUT_EPOCHS = 200
 // ceiling. A camera cut moves them by about the spread. A coarse start uses the
 // ceiling too: a rate of 1 would undo much of its arrangement.
 const MAX_LEARNING_RATE = 0.5
-// On a large grid the neighbour search takes most of a solve, so most solves
-// only refine the previous neighbours, in this many rounds.
+// Up to this many dimensions umap-gpu searches a large grid for exact neighbours
+// about as fast as it refines the previous ones, so every solve searches.
+const FAST_SEARCH_DIMS = 8
+// For longer vectors the search takes most of a solve on a large grid, so most
+// solves only refine the previous neighbours, in this many rounds.
 const REFINE_ROUNDS = 4
 // While the scene moves, refined neighbours miss more of the true ones with
 // every solve. So one in this many solves searches in full, and so does any
@@ -200,6 +203,7 @@ export class Layout {
     const epochs = relayout ? RELAYOUT_EPOCHS : params.epochs
     const change = this.change(features)
     const search =
+      features.dim <= FAST_SEARCH_DIMS ||
       relayout ||
       change > SEARCH_CHANGE ||
       this.solves % SOLVES_PER_SEARCH === 0
