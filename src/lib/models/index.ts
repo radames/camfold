@@ -5,8 +5,8 @@ import { resample, weighted, type DenseMap, type Features } from '../dense'
  * of OKLab colour, so that a weight of 1 gives the model about as much say as
  * colour has: measured at 64 x 48 tiles of a person in front of a wall, two
  * random tiles are a median 0.3 apart in colour, and 0.25 to 0.3 apart in
- * segmentation, depth and DINO after their gains. Pose, hands and face were
- * not measured.
+ * segmentation, depth and DINO after their gains. Pose, hands and the two face
+ * models were not measured.
  */
 export const MODELS = {
   segmentation: { label: 'Segmentation', gain: 0.2 },
@@ -16,6 +16,7 @@ export const MODELS = {
   pose: { label: 'Pose', gain: 0.2 },
   hands: { label: 'Hands', gain: 0.2 },
   face: { label: 'Face', gain: 0.2 },
+  gnm: { label: 'Face (GNM)', gain: 0.2 },
 } as const
 
 export type ModelKey = keyof typeof MODELS

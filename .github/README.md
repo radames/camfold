@@ -24,12 +24,13 @@ npm run dev
 Every tile gets one vector, built from groups. Each group has a switch and a weight: a group that is off is left out of the vector, and a weight of 1 gives it about as much say as colour.
 
 - Colour (OKLab, RGB, lightness only, or hue and chroma only), position, texture and edges are computed from the pixels.
-- Segmentation, depth, DINOv2, DINOv3, pose, hands and face come from models. Each model is downloaded the first time it is switched on, and runs in its own worker at its own pace.
+- Segmentation, depth, DINOv2, DINOv3, pose, hands, face and face (GNM) come from models. Each model is downloaded the first time it is switched on, and runs in its own worker at its own pace.
 
 | Model             | Source                                                | Library                     |
 | ----------------- | ----------------------------------------------------- | --------------------------- |
 | Segmentation      | MediaPipe selfie multiclass 256x256                   | `@mediapipe/tasks-vision`   |
 | Pose, hands, face | MediaPipe pose (lite), hand and face landmarkers      | `@mediapipe/tasks-vision`   |
+| Face (GNM)        | `radames/gnm-web`, Google's GLR-Small for WebGPU      | `gnm-web`                   |
 | Depth             | `onnx-community/depth-anything-v2-small`              | `@huggingface/transformers` |
 | DINOv2            | `onnx-community/dinov2-with-registers-small`          | `@huggingface/transformers` |
 | DINOv3            | `onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX` | `@huggingface/transformers` |
@@ -76,4 +77,4 @@ Every solve after that starts from the last one. Up to 8 dimensions, which cover
 
 ## Backends
 
-UMAP and the snap run on the GPU in browsers with WebGPU. If the browser takes the GPU device away, the solve is tried once more with a new one. Without it, UMAP falls back to the CPU and the snap runs in a CPU worker with a 20 ms time budget. The snap backend can also be switched in the page. The models need WebGPU (transformers.js) or WebGL (MediaPipe).
+UMAP and the snap run on the GPU in browsers with WebGPU. If the browser takes the GPU device away, the solve is tried once more with a new one. Without it, UMAP falls back to the CPU and the snap runs in a CPU worker with a 20 ms time budget. The snap backend can also be switched in the page. The models need WebGPU (transformers.js and gnm-web) or WebGL (MediaPipe).

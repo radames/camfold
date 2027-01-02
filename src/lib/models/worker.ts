@@ -9,6 +9,7 @@ const LOADERS: Record<ModelKey, () => Promise<Model>> = {
   pose: () => import('./landmarks').then((m) => m.load('pose')),
   hands: () => import('./landmarks').then((m) => m.load('hands')),
   face: () => import('./landmarks').then((m) => m.load('face')),
+  gnm: () => import('./gnm').then((m) => m.load()),
 }
 
 let model: Promise<Model> | null = null

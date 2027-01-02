@@ -33,6 +33,7 @@ export const HINTS = {
   pose: `How much of each tile is the head, torso, upper arm, forearm, hand, thigh, shin or foot of one person, as the pose model's bones and its person mask draw them. ${MODEL}`,
   hands: `How much of each tile is the palm, thumb or each finger of up to two hands, drawn half a finger's width around the bones. Left and right hands are not told apart. ${MODEL}`,
   face: `How much of each tile is the face, brows, eyes, irises, lips or open mouth of up to four faces, inside the outlines MediaPipe draws. Left and right are not told apart, nor one face from another, so all eyes sort together. ${MODEL}`,
+  gnm: `How much of each tile is each part of one head, inside outlines drawn through the 729 points of gnm-web: the six parts of Face, and the nose, nostrils, teeth, tongue, ears, scalp and neck. The tongue is drawn only when its tip is past the lips. It needs WebGPU. ${MODEL}`,
   freeze:
     'Stops solving and keeps the current layout; the live video is still drawn through it. The grid size is fixed while frozen.',
   scatterFidelity:
